@@ -44,7 +44,7 @@ If `cache_read` stays zero across calls, the cache is being invalidated — stop
 
 When it's confirmed, revert the print: `git restore gen_api.py`.
 
-## 4. Run the full thing (~$15-30, ~4-8 hours)
+## 4. Run the full thing (~$80-100, ~4-8 hours)
 
 ```bash
 python 0_generate_data.py

@@ -14,19 +14,19 @@ The first decision isn't the model architecture or the training loop, it's the d
 
 The obvious answer is "scrape Stack Overflow and the React docs." That answer is wrong (and maybe ilegal I dont know I'm not Mark Zuckerberg). 
 
-We need React data, and what better way to get it than using Claude itself. This is part 1 of a 5-part series. In this part, we build a Python script that calls the Claude API to generate a ~60MB dataset to train our model on, for under $30 in API costs.
+We need React data, and what better way to get it than using Claude itself. This is part 1 of a 5-part series. In this part, we build a Python script that calls the Claude API to generate a ~50MB dataset to train our model on, for around $90 in API costs.
 
-What we're building:
+This script will have multiple parts:
 
-- **A system prompt** that pins Claude's vocabulary. Synonyms eat the model's 8K-token budget.
+- **A system prompt** that pins Claude's vocabulary.
 
-- **A topic sampler.** The script picks what each batch is about, so the distribution doesn't drift.
+- **A topic sampler.** The script picks what each batch is about.
 
-- **Three filters** for length, vocabulary, and format. They catch what the prompt missed.
+- **Three filters** Validation for length, vocabulary, and format.
 
-- **Prompt caching** on the system prompt. Same bytes every call — ~80% off the input bill.
+- **Prompt caching** on the system prompt to reduce cost.
 
-- **Append-only JSONL writes.** A crash mid-run loses one batch, not the afternoon.
+- **Append-only JSONL writes.** In case the API crashes.
 
 ## The capacity problem
 
@@ -195,29 +195,19 @@ If a record fails any filter, it's logged with the reason and we ask the API for
 
 The final dataset has only records that passed all three.
 
-## Prompt caching is most of the cost story
+## Prompt caching, and the gotcha that cost me an afternoon
 
-The system prompt is roughly 600 tokens. We send it thousands of times — once per batch of 30 paragraphs, ~3,300 batches for the prose dataset alone. 
+We send the same system prompt thousands of times — once per batch of 30 paragraphs, ~3,300 batches for prose alone. The Anthropic API can cache that prefix so we only pay full price for it once.
 
-Without caching, you pay the full input price every call. 
-
-With caching: 1.25x the first time (cache write), then 0.1x for every subsequent call (cache read).
-
-That saves about 80% of input tokens across the run, which puts the full data generation at $15-30 instead of $100+.
-
-The whole architecture of the prompts is built around this one feature.
-
-The system prompt has to be byte-stable across calls. Anything that varies — a timestamp, a request ID, even a "today's date is…" preamble — invalidates the cache for everything after it. 
-
-The variable bits ("Generate 30 paragraphs about useState") go in the user message, after the cache breakpoint:
+The mechanic is straightforward. Mark a content block with `cache_control`, and the API caches everything up to that point:
 
 ```python
 response = await client.messages.create(
     model="claude-sonnet-4-6",
     system=[{
         "type": "text",
-        "text": SYSTEM_PROMPT,                    # ~600 tokens, byte-stable
-        "cache_control": {"type": "ephemeral"},   # cache this prefix
+        "text": SYSTEM_PROMPT,                    # the cached prefix
+        "cache_control": {"type": "ephemeral"},   # cache up to here
     }],
     messages=[{
         "role": "user",
@@ -226,9 +216,50 @@ response = await client.messages.create(
 )
 ```
 
-The `cache_control` marker tells the API to cache everything up to that point. The user message comes after, so it's outside the cached prefix. Same system prompt, different user message — the cache hits every time.
+The first call writes the cache (1.25x the input price). Every subsequent call reads it back at 0.1x. The user message is after the breakpoint, so it stays outside the cache and varies freely.
 
-If you don't think about caching when you design the prompt, you pay 5x for the same output.
+For this to work at all, the system prompt has to be **byte-stable** across calls. Anything that varies — a timestamp, a request ID, even a "today's date is…" preamble — invalidates the cache for everything after it. So vocabulary guides, style constraints, and examples all live in the system prompt; only `n` and `topic` go in the user message.
+
+### The gotcha
+
+I wrote the system prompt the way the design called for: vocabulary guide, constraints, output format. About 380 tokens. Set up `cache_control`. Ran a smoke. Looked at `usage.cache_read_input_tokens` to confirm the cache was hitting.
+
+Zero. Not just zero reads — zero writes too. The API was silently ignoring the `cache_control` marker.
+
+Buried in the docs:
+
+> Minimum cacheable prefix is model-dependent. Shorter prefixes silently won't cache even with a marker — no error, just `cache_creation_input_tokens: 0`.
+
+| Model | Minimum |
+|---|---|
+| Sonnet 4.6 | 2048 tokens |
+| Opus 4.7, Haiku 4.5 | 4096 tokens |
+
+The 380-token prompt was 5x under the Sonnet minimum. The marker did nothing.
+
+The fix: pad the system prompt past 2048 tokens with content that earns its place. Few-shot example paragraphs, an extended vocabulary guide, an explicit phrases-to-avoid list, a worked output example. About 25 example paragraphs got us to 2,217 tokens — over the threshold, and a side benefit: the examples improved generation quality because the model now had concrete demonstrations of the desired voice.
+
+Same trick for the SFT and DPO system prompts. Each one carries 15+ example Q&A pairs or chosen/rejected demonstrations.
+
+### What it actually saves
+
+The article version of "prompt caching saves 80%" is misleading. It saves 80% on the **cached portion of input tokens**, not on total cost.
+
+In our workload, output dominates. Each prose call:
+- ~2,200 tokens of cached input read at $0.30/M (effective): **$0.0007**
+- ~20 tokens of user message at $3/M: ~$0
+- ~1,500 tokens of output at $15/M: **$0.022**
+
+Output is 95% of per-call cost. Caching saves the input portion, which is ~20% of total cost — useful but not transformative. Realistic numbers for the full run:
+
+| | With caching | Without caching |
+|---|---|---|
+| Prose (~3,300 calls) | ~$77 | ~$96 |
+| SFT (~270 calls) | ~$10 | ~$11 |
+| DPO (~100 calls) | ~$3 | ~$3 |
+| **Total** | **~$90** | **~$110** |
+
+Still worth doing. ~$20 saved on a $110 run is real money, and the cache also reduces the rate of running into input-token rate limits at scale. But the framing matters: caching is a 20% optimization here, not a 5x one.
 
 ## Append-only writes mean it's resumable
 
@@ -267,6 +298,80 @@ def shuffle_file(path: str, seed: int) -> None:
 ```
 
 Topics interleave. The seed makes it reproducible. Downstream stages get one continuous mixed stream of React content.
+
+## How to run this yourself
+
+Six steps from clone to a 50MB dataset.
+
+**1. Get an API key.** Sign in at [console.anthropic.com/settings/keys](https://console.anthropic.com/settings/keys), create a key, copy it. New accounts get a small amount of free credits — enough to cover the smoke run.
+
+**2. Put it in `.env`.**
+
+```bash
+cp .env.example .env
+# open .env, replace the placeholder with your real key
+```
+
+**3. Run a smoke test first.** A few cents, takes about 30 seconds.
+
+```bash
+source .venv/bin/activate
+set -a && source .env && set +a
+python 0_generate_data.py --prose-target 30 --sft-target 10 --dpo-target 5 --max-concurrency 2
+```
+
+Watch the progress prints. End state: three small files in `data/`. If anything errors out — auth, network, malformed JSON — fix it before going further.
+
+**4. Verify the prompt cache is hitting.** This is the cost-critical check. Drop a temporary print in `gen_api.py` right after the `client.messages.create` call:
+
+```python
+print(
+    f"  cache_read={response.usage.cache_read_input_tokens} "
+    f"cache_create={response.usage.cache_creation_input_tokens}"
+)
+```
+
+Wipe the smoke files and re-run, this time serialized so the calls land in order:
+
+```bash
+rm data/*.jsonl
+python 0_generate_data.py --prose-target 90 --sft-target 30 --dpo-target 10 --max-concurrency 1
+```
+
+The first prose call shows `cache_create=2217 cache_read=0`. Calls 2 and 3 show `cache_read=2217 cache_create=0`. Same pattern for SFT and DPO (each has its own cache entry — three writes, then reads). If `cache_read` stays at 0 anywhere, the cache isn't hitting and the full run will cost ~20% more than it should.
+
+Revert the print: `git restore gen_api.py`.
+
+**5. Eyeball the smoke data.**
+
+```bash
+head -3 data/prose.jsonl
+head -3 data/sft.jsonl
+head -3 data/dpo.jsonl
+```
+
+Paragraphs should be 2-5 sentences, present tense, no markdown, no banlisted words. Q&A answers should be direct. DPO `rejected` answers should be plausibly bad — recommending class components, mutating state, giving vague non-answers.
+
+**6. Run the full thing.**
+
+```bash
+rm -f data/*.jsonl   # optional clean start
+python 0_generate_data.py
+```
+
+Default targets: 100K prose + 8K SFT + 2.5K DPO. Default concurrency is 8. Roughly 4-8 hours, ~$90 in API costs.
+
+The script is resumable. If it crashes — rate limit, network blip, your laptop closing — just rerun. It counts existing lines in each output file and continues from there. A crash mid-batch loses one batch, not the run.
+
+When it finishes:
+
+```
+data/prose.jsonl   ~40MB, 100K paragraphs
+data/sft.jsonl     ~5MB,  8K Q&A pairs
+data/dpo.jsonl     ~2MB,  2.5K triples
+```
+
+~50MB total. That's the training data for the rest of the series.
 
 ---
 
