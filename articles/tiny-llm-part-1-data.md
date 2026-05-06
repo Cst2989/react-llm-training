@@ -44,9 +44,23 @@ Generating these files is what we call Stage 0. The training itself is split int
 
 The scripts don't import from each other. They don't share memory. They don't even run in the same Python process. Each one reads its inputs from disk, writes its outputs to disk, and exits. The next stage starts fresh.
 
-Why bother with that? Because each stage takes hours, and crashes happen. If Stage 2 dies 14 hours into pretraining, you don't want to regenerate 100K paragraphs and re-train the tokenizer to get back to where you were. You re-run Stage 2 against the existing files. The disk is the only thing that survives between runs, so the disk is the source of truth.
+Why bother with that? Because each stage takes hours, and crashes happen. If Stage 2 dies 14 hours into pretraining, you don't want to regenerate 100K paragraphs and re-train the tokenizer to get back to where you were. You re-run Stage 2 against the existing files. 
 
-3️⃣ Vocabulary discipline
+The disk is the only thing that survives between runs, so the disk is the source of truth.
+
+## The generation loop
+
+Stage 0, the part this article is about, is a Python script that calls Claude in a loop until the three files are full.
+
+Each iteration is the same shape: pick a topic according to the quota (`useEffect`, `useState`, etc.), build a prompt, send it to the Anthropic API, parse back a JSON array of records, run each record through quality filters, append the survivors to disk. Then repeat. For the prose dataset alone, this runs about 3,300 times before the file hits 100K records.
+
+We ask Claude for 30 records per call, not 1. The API has fixed per-request overhead — network round-trip, the system prompt being read, etc. — so batching cuts that overhead by 30x. And we run up to 8 calls concurrently with `asyncio.Semaphore`. Sequential would take a week. Unbounded would slam the rate limits and lose half the calls to retries. Eight is the sweet spot.
+
+The model we ask is a recent Claude — Sonnet 4.6 by default. A cheaper or older model would generate data with exactly the diversity we're trying to avoid. Quality of generation directly determines quality of training, so the model choice is the one place we don't compromise on cost.
+
+The next sections are about how to constrain what Claude actually writes.
+
+## Vocabulary discipline
 
 The system prompt that generates each paragraph contains a vocabulary guide. **"use" not "leverage". "make" not "instantiate". "show" not "render"** (except when describing the React render method). "fast" not "performant".
 
