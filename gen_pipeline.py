@@ -143,3 +143,109 @@ async def generate_sft(cfg: Config, client: Any) -> None:
         print(f"sft: {written}/{cfg.sft_target} written, {rejected} rejected so far")
 
     print(f"sft: done. {written} records, {rejected} rejected")
+
+
+def _load_sft_records(path: str) -> list[dict]:
+    """Load all SFT records from disk."""
+    import os
+    if not os.path.exists(path):
+        return []
+    records = []
+    with open(path, "r", encoding="utf-8") as f:
+        for line in f:
+            line = line.strip()
+            if line:
+                records.append(json.loads(line))
+    return records
+
+
+async def generate_dpo(cfg: Config, client: Any) -> None:
+    """Generate DPO triples by reading SFT records and asking for rejected variants."""
+    existing = count_lines(cfg.dpo_path)
+    if existing >= cfg.dpo_target:
+        print(f"dpo: already at {existing}/{cfg.dpo_target}, skipping")
+        return
+
+    sft_records = _load_sft_records(cfg.sft_path)
+    if not sft_records:
+        print(f"dpo: no SFT records at {cfg.sft_path}, skipping")
+        return
+
+    print(f"dpo: starting at {existing}/{cfg.dpo_target}, sft pool size {len(sft_records)}")
+
+    rng = random.Random(cfg.seed + 2)
+    sample_size = min(cfg.dpo_target, len(sft_records))
+    sampled = sample_sft_for_dpo(sft_records, n=sample_size, rng=rng)
+
+    # Skip the records already used for the existing dpo entries
+    sampled = sampled[existing:]
+
+    gen = AnthropicGenerator(
+        client=client,
+        model=cfg.model,
+        temperature=cfg.temperature,
+        max_concurrency=cfg.max_concurrency,
+        max_parse_retries=cfg.max_parse_retries,
+    )
+
+    written = existing
+    rejected = 0
+    # Slice into batches of cfg.dpo_batch_size and process them concurrently
+    batches = [
+        sampled[i : i + cfg.dpo_batch_size]
+        for i in range(0, len(sampled), cfg.dpo_batch_size)
+    ]
+
+    # Process up to max_concurrency batches in parallel at a time
+    for wave_start in range(0, len(batches), cfg.max_concurrency):
+        wave = batches[wave_start : wave_start + cfg.max_concurrency]
+
+        async def one_batch(batch: list[dict]) -> tuple[list[dict], list[dict]]:
+            # The user message embeds the chosen pairs as JSON
+            pairs_input = [
+                {
+                    "question": rec["prompt"][len("Q: ") : -len("\nA:")],
+                    "chosen": rec["response"],
+                }
+                for rec in batch
+            ]
+            user = DPO_USER_TEMPLATE.format(pairs_json=json.dumps(pairs_input))
+            try:
+                rejected_arr = await gen.generate_batch(DPO_SYSTEM, user)
+            except (ResponseParseError, Exception) as e:
+                print(f"  dpo batch failed: {e}")
+                return batch, []
+            return batch, rejected_arr
+
+        results = await asyncio.gather(*[one_batch(b) for b in wave])
+
+        for batch, rejected_arr in results:
+            # Pair input records with their rejected outputs by position
+            for sft_rec, rej_obj in zip(batch, rejected_arr):
+                if not isinstance(rej_obj, dict):
+                    rejected += 1
+                    continue
+                rej = rej_obj.get("rejected", "")
+                if not isinstance(rej, str) or not rej:
+                    rejected += 1
+                    continue
+                # Ensure leading space
+                if not rej.startswith(" "):
+                    rej = " " + rej.lstrip()
+                triple = format_dpo_record(
+                    prompt=sft_rec["prompt"],
+                    chosen=sft_rec["response"],
+                    rejected=rej,
+                )
+                append_record(cfg.dpo_path, triple)
+                written += 1
+                if written >= cfg.dpo_target:
+                    break
+            if written >= cfg.dpo_target:
+                break
+
+        print(f"dpo: {written}/{cfg.dpo_target} written, {rejected} rejected so far")
+        if written >= cfg.dpo_target:
+            break
+
+    print(f"dpo: done. {written} records, {rejected} rejected")
