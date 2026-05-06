@@ -242,27 +242,42 @@ If the header doesn't make a claim or set up a question, rename it.
 
 ## Intro preview format
 
-When the article needs to preview what's coming (a "what we're building" line near the top), don't pack it into one prose sentence. Use bullets with a bold WHAT and a short WHY:
+When the article needs to preview what's coming (a "what we're building" / "this script will have multiple parts" line near the top), use bullets, not packed prose. **Each bullet stays short** — bold WHAT plus at most one short follow-up clause or sentence. Not a full WHY+HOW explanation; the article body is where you justify each part.
+
+Pattern (from the canonical version of `articles/tiny-llm-part-1-data.md`):
 
 ```markdown
-What we're building:
+This script will have multiple parts:
 
-- **A system prompt** that pins Claude's vocabulary. Synonyms eat the model's 8K-token budget.
+- **A system prompt** that pins Claude's vocabulary.
 
-- **A topic sampler.** The script picks what each batch is about, so the distribution doesn't drift.
+- **A topic sampler.** The script picks what each batch is about.
 
-- **Three filters** for length, vocabulary, and format. They catch what the prompt missed.
+- **Three filters** for length, vocabulary, and format.
+
+- **Prompt caching** on the system prompt to reduce cost.
+
+- **Append-only JSONL writes.** In case the API crashes.
 ```
 
 Rules:
-- Bold the WHAT (technique name).
-- One sentence (or two short ones) of WHY/HOW per bullet.
-- Active subjects: "we", "you", "the script", or a clear "they/it" referring to the bolded thing.
-- Blank line between bullets for breathing room.
-- 4-6 bullets max. If you have more, the article is doing too much.
-- Don't use this format for body sections — it's only for the intro preview.
+- **Bold the WHAT** (the technique name or component).
+- **Follow-up is optional**, and when present it's a single short clause or sentence — telegraphic, not explanatory:
+  - relative clause: "that pins Claude's vocabulary"
+  - prepositional phrase: "on the system prompt to reduce cost"
+  - one short sentence: "The script picks what each batch is about." / "In case the API crashes."
+- **Vary the structure** across bullets. Do not write five bullets that all use the same pattern (e.g., "Bold + that + clause" five times in a row).
+- **Active subjects** when there is a follow-up sentence: "we", "you", "the script", "they/it" referring to the bolded thing. Avoid passive ("is used", "is created").
+- **Blank line between bullets** for breathing room.
+- **4–6 bullets** max. More than that and the article is doing too much.
+- **Header line is casual and grounded**: "This script will have multiple parts:" or "What we're building:". Not corporate ("Overview:", "Contents:").
+- This format is **only for the intro preview**. Body sections use prose with bold leadins or numbered lists, not this short-bullet style.
 
-Avoid: a single sentence with five comma-separated clauses listing every technique. That reads as inventory, not as preview.
+Avoid:
+- Packing the preview into one comma-separated sentence — it reads as inventory.
+- Full WHY+HOW prose in each bullet ("…because the model has 8K tokens to spend"). Save that for the body section that covers it.
+- Long bullets (over ~15 words on average). The whole preview should scan in 5 seconds.
+- Identical structure across all bullets. Mix relative clauses, sentences, and bare phrases.
 
 ## Project-specific rules (react-tiny-llm article series)
 
