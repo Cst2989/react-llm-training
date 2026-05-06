@@ -240,6 +240,30 @@ Default to prose. Bullets are not free.
 
 If the header doesn't make a claim or set up a question, rename it.
 
+## Intro preview format
+
+When the article needs to preview what's coming (a "what we're building" line near the top), don't pack it into one prose sentence. Use bullets with a bold WHAT and a short WHY:
+
+```markdown
+What we're building:
+
+- **A system prompt** that pins Claude's vocabulary. Synonyms eat the model's 8K-token budget.
+
+- **A topic sampler.** The script picks what each batch is about, so the distribution doesn't drift.
+
+- **Three filters** for length, vocabulary, and format. They catch what the prompt missed.
+```
+
+Rules:
+- Bold the WHAT (technique name).
+- One sentence (or two short ones) of WHY/HOW per bullet.
+- Active subjects: "we", "you", "the script", or a clear "they/it" referring to the bolded thing.
+- Blank line between bullets for breathing room.
+- 4-6 bullets max. If you have more, the article is doing too much.
+- Don't use this format for body sections — it's only for the intro preview.
+
+Avoid: a single sentence with five comma-separated clauses listing every technique. That reads as inventory, not as preview.
+
 ## Project-specific rules (react-tiny-llm article series)
 
 - The series narrates building a tiny LLM end-to-end, one stage per article.
