@@ -230,7 +230,51 @@ If three items naturally fit a sentence, write a sentence. Reach for bullets whe
 
 Default to prose. Bullets are not free.
 
-### H. Headers without arguments
+### H. Section opener lines that summarize what's coming
+
+Do not write a one-line summary at the top of a section that previews its structure:
+
+| Don't | Do |
+|---|---|
+| "Six steps from clone to a 50MB dataset." | (delete; just start with step 1) |
+| "Here's how it works:" | (delete; show how it works) |
+| "Three things to check:" | (delete; start the list) |
+| "Quick rundown of the parts:" | (delete) |
+| "TL;DR: …" | (delete; if it's worth saying, work it into the prose) |
+
+These read like API documentation. The article should drop the reader straight into the content. The header itself is the section's announcement; you don't need a sub-announcement under it.
+
+The exception is the **intro preview list** at the very top of the article (see "Intro preview format" above). That's a deliberate roadmap. Body sections don't need their own roadmaps.
+
+### I. Telegraphic noun-phrase labels
+
+`End state:`, `Result:`, `Outcome:`, `Status:`, `Output:`, `Conclusion:`, `Summary:` — these read as machine-generated section labels stuck onto prose. Replace with natural language:
+
+| Don't | Do |
+|---|---|
+| "End state: three small files in `data/`." | "What we get: three small files in `data/`." |
+| "Result: the cache is now warm." | "The cache is now warm." |
+| "Outcome: 80% input savings." | "That saves 80% on input." |
+
+Bold leadins inside a list are fine (`**Length.**`, `**Vocabulary banlist.**`) — those are list-item labels, not summary labels stuck onto a sentence.
+
+### J. Don't repeat what the article already said
+
+Each fact appears once. If the "Append-only writes" section already explains "a crash mid-batch loses one batch, not the run", don't restate it later in the "How to run" section. Trust the reader to remember three sections back.
+
+When auditing a draft, search for repeated key phrases (numbers, specific verbs, named techniques) and cut the second occurrence unless the second one is doing new work.
+
+### K. Cramming warnings into existing paragraphs
+
+When you have a warning, a gotcha, or a "if X then Y" condition, give it its own paragraph. Don't tack it onto the end of a happy-path paragraph:
+
+| Don't (one paragraph) | Do (two paragraphs) |
+|---|---|
+| "Calls 2 and 3 show `cache_read=2217 cache_create=0`. Same pattern for SFT and DPO (each has its own cache entry). If `cache_read` stays at 0 anywhere, the cache isn't hitting and the full run will cost ~20% more." | "Calls 2 and 3 show `cache_read=2217 cache_create=0`. Same pattern for SFT and DPO (each has its own cache entry).<br><br>If `cache_read` stays at 0 anywhere, the cache isn't hitting and the full run will cost ~20% more." |
+
+The paragraph break is the visual signal that this is a separate thing. Cramming it in means the reader skims past the warning.
+
+### L. Headers without arguments
 
 | Don't | Do |
 |---|---|
@@ -299,14 +343,27 @@ Avoid:
 ## When editing existing prose
 
 Before reading the full draft, scan for the anti-patterns:
-1. **Search for triple-parallel constructions.** Anywhere you see three short sentences in a row with the same structure (`No X. No Y. No Z.` / `X is too Y. X is too Y.` / `They don't X. They don't Y.`), flag and rewrite.
-2. **Search for orphaned references.** Any mention of `Stage N`, a file name, a function name, or a concept that hasn't been introduced earlier in the article.
-3. **Search for vague magnitudes.** "Many", "several", "various", "numerous", "much" — replace with a specific number or cut.
-4. **Search for filler intensifiers.** `really`, `actually`, `literally`, `simply` stacked or unmotivated.
-5. **Check the closing line.** Is it short? Does it call back to the opener? Does it resolve the tension?
-6. **Check each header.** Does it state a claim, or is it just a topic?
+1. **Triple-parallel constructions.** Anywhere you see three short sentences in a row with the same structure (`No X. No Y. No Z.` / `X is too Y. X is too Y.` / `They don't X. They don't Y.`), flag and rewrite.
+2. **Orphaned references.** Any mention of `Stage N`, a file name, a function name, or a concept that hasn't been introduced earlier in the article.
+3. **Vague magnitudes.** "Many", "several", "various", "numerous", "much" — replace with a specific number or cut.
+4. **Filler intensifiers.** `really`, `actually`, `literally`, `simply` stacked or unmotivated.
+5. **Section opener summary lines.** "Six steps from X to Y", "Here's how it works", "Three things to check", "TL;DR" — delete. The article should just start with the content.
+6. **Telegraphic noun-phrase labels.** `End state:`, `Result:`, `Outcome:`, `Status:`, `Summary:` glued onto prose — rewrite as natural language ("What we get", "That saves", just stating the thing).
+7. **Repeated content.** Each fact, number, and key phrase appears once in the article. If you already said "a crash loses one batch, not the run", don't say it again in a later section.
+8. **Crammed warnings.** Any warning or "if X then Y" condition tacked onto the end of a happy-path paragraph — break it out into its own paragraph for visual emphasis.
+9. **The closing line.** Is it short? Does it call back to the opener? Does it resolve the tension?
+10. **Each header.** Does it state a claim, or is it just a topic?
 
 Apply fixes and explain in the commit message what changed and why.
+
+## Pre-commit self-check
+
+Before committing any new prose, ask:
+- Did I write a "summary at the top of a section" line that doesn't earn its place? (Cut it.)
+- Did I use a `Result:` or `Status:` or `End state:` label? (Rewrite as prose.)
+- Did I repeat a fact from earlier in the article? (Cut the second mention.)
+- Did I cram a warning into the end of a paragraph instead of giving it its own line? (Split.)
+- Could a robot have written this sentence? (Rewrite in human voice.)
 
 ## Calibration: what success looks like
 

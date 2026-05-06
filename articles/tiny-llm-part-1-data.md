@@ -301,7 +301,6 @@ Topics interleave. The seed makes it reproducible. Downstream stages get one con
 
 ## How to run this yourself
 
-Six steps from clone to a 50MB dataset.
 
 **1. Get an API key.** Sign in at [console.anthropic.com/settings/keys](https://console.anthropic.com/settings/keys), create a key, copy it. New accounts get a small amount of free credits — enough to cover the smoke run.
 
@@ -320,7 +319,9 @@ set -a && source .env && set +a
 python 0_generate_data.py --prose-target 30 --sft-target 10 --dpo-target 5 --max-concurrency 2
 ```
 
-Watch the progress prints. End state: three small files in `data/`. If anything errors out — auth, network, malformed JSON — fix it before going further.
+Watch the progress prints. 
+
+What we get: three small files in `data/`. If anything errors out — auth, network, malformed JSON — fix it before going further.
 
 **4. Verify the prompt cache is hitting.** This is the cost-critical check. Drop a temporary print in `gen_api.py` right after the `client.messages.create` call:
 
@@ -338,7 +339,9 @@ rm data/*.jsonl
 python 0_generate_data.py --prose-target 90 --sft-target 30 --dpo-target 10 --max-concurrency 1
 ```
 
-The first prose call shows `cache_create=2217 cache_read=0`. Calls 2 and 3 show `cache_read=2217 cache_create=0`. Same pattern for SFT and DPO (each has its own cache entry — three writes, then reads). If `cache_read` stays at 0 anywhere, the cache isn't hitting and the full run will cost ~20% more than it should.
+The first prose call shows `cache_create=2217 cache_read=0`. Calls 2 and 3 show `cache_read=2217 cache_create=0`. Same pattern for SFT and DPO (each has its own cache entry — three writes, then reads). 
+
+If `cache_read` stays at 0 anywhere, the cache isn't hitting and the full run will cost ~20% more than it should.
 
 Revert the print: `git restore gen_api.py`.
 
@@ -359,9 +362,7 @@ rm -f data/*.jsonl   # optional clean start
 python 0_generate_data.py
 ```
 
-Default targets: 100K prose + 8K SFT + 2.5K DPO. Default concurrency is 8. Roughly 4-8 hours, ~$90 in API costs.
-
-The script is resumable. If it crashes — rate limit, network blip, your laptop closing — just rerun. It counts existing lines in each output file and continues from there. A crash mid-batch loses one batch, not the run.
+The script is resumable. If it crashes — rate limit, network blip, your laptop closing — just rerun. It counts existing lines in each output file and continues from there.
 
 When it finishes:
 
