@@ -14,7 +14,7 @@ The first decision isn't the model architecture or the training loop, it's the d
 
 The obvious answer is "scrape Stack Overflow and the React docs." That answer is wrong (and maybe ilegal I dont know I'm not Mark Zuckerberg). 
 
-We need React data, and what better way to get it than using Claude itself. This is part 1 of a 5-part series. In this part, we build a Python script that calls the Claude API to generate a ~60MB dataset to train our model on, for under $50 in API costs.
+We need React data, and what better way to get it than using Claude itself. This is part 1 of a 5-part series. In this part, we build a Python script that calls the Claude API to generate a ~60MB dataset to train our model on, for under $30 in API costs.
 
 ## The capacity problem
 
@@ -25,6 +25,17 @@ The model spends 30% of its capacity learning that "useEffect" and "useState" ar
 The TinyStories paper from Microsoft Research showed the way to do this: constrained vocabulary plus consistent style lets sub-10M models produce fluent paragraphs. 
 
 They did it for kids' stories. We're doing it for React.
+
+```python
+# model.py — locked across every training stage
+VOCAB_SIZE  = 8_192     # 8K tokens. Total. The whole language.
+EMBED_DIM   = 256
+N_LAYERS    = 8
+N_HEADS     = 8
+# ~10M parameters
+```
+
+8K vocabulary tokens. Every synonym Claude generates is something the model has to memorize from a fixed budget. That's the constraint every section after this one is fighting for.
 
 ## Three datasets, three jobs
 
@@ -69,7 +80,23 @@ The disk is the only thing that survives between runs, so the disk is the source
 
 Stage 0, the part this article is about, is a Python script that calls Claude in a loop until the three files are full.
 
-Each iteration is the same shape: pick a topic according to the quota (`useEffect`, `useState`, etc.), build a prompt, send it to the Anthropic API, parse back a JSON array of records, run each record through quality filters, append the survivors to disk. 
+Each iteration is the same shape: pick a topic according to the quota (`useEffect`, `useState`, etc.), build a prompt, send it to the Anthropic API, parse back a JSON array of records, run each record through quality filters, append the survivors to disk.
+
+```python
+async def generate_prose(cfg, client):
+    written = count_lines(cfg.prose_path)        # resume from where we left off
+    while written < cfg.prose_target:
+        topic = weighted_topic_choice(TOPICS, rng)
+        records = await call_claude(
+            SYSTEM_PROMPT,
+            f"Generate {cfg.batch_size} paragraphs about {topic}.",
+        )
+        for record in records:
+            ok, _ = validate_paragraph(record)
+            if ok:
+                append_record(cfg.prose_path, {"text": record})
+                written += 1
+```
 
 Then repeat. For the prose dataset alone, this runs about 3,300 times before the file hits 100K records.
 
@@ -89,7 +116,17 @@ The system prompt that generates each paragraph contains a vocabulary guide. **"
 
 The model has 8K vocabulary tokens to learn. If we let Claude generate freely, it gives us every synonym imaginable and we waste 30% of capacity on "modify" vs "mutate" vs "change". So we constrain. The same word every time.
 
-The system prompt is also locked to 2-5 sentence paragraphs, present tense, no first person, no rhetorical questions, no markdown. 
+The system prompt is also locked to 2-5 sentence paragraphs, present tense, no first person, no rhetorical questions, no markdown.
+
+```text
+CRITICAL CONSTRAINTS:
+- Each paragraph is 2 to 5 sentences. Never longer.
+- Use only simple, common English words. Avoid metaphors and rare verbs.
+- Use present tense. No "would", no "could", no conditionals.
+- No first person ("I", "we"). No rhetorical questions.
+- Each paragraph stands alone. No "as mentioned above".
+- No code blocks. Describe code in prose only.
+```
 
 The narrower we keep it, the more capacity the model has for the topics it does cover.
 
@@ -130,6 +167,17 @@ We don't trust the model 100%. Every generated record passes through three filte
 **Vocabulary banlist.** "Leverage", "utilize", "robust", "comprehensive", "seamlessly" — and every inflection of each. "In this article", "as mentioned", "let's", "we'll". The model occasionally slips even with a strict system prompt; the filter catches the slip.
 
 **Format.** Reject markdown code fences, HTML tags, and smart quotes — anything we don't want the model reproducing in its own outputs later.
+
+```python
+def validate_paragraph(text: str) -> tuple[bool, str]:
+    if not paragraph_length_ok(text):
+        return False, "length"
+    if not vocabulary_ok(text):
+        return False, "vocab"
+    if not format_ok(text):
+        return False, "format"
+    return True, ""
+```
 
 If a record fails any filter, it's logged with the reason and we ask the API for another. 
 
@@ -174,9 +222,20 @@ If you don't think about caching when you design the prompt, you pay 5x for the 
 
 A 4-8 hour run will crash. Network blip, rate limit, your laptop closing. Crashes happen.
 
-Every record is written to disk in append mode the moment it passes the filters. Crashing mid-batch loses at most one batch, not the entire run. 
+Every record is written to disk in append mode the moment it passes the filters. Crashing mid-batch loses at most one batch, not the entire run.
 
-On restart, the script counts existing lines in each output file and continues from there.
+```python
+def count_lines(path: str) -> int:
+    if not os.path.exists(path):
+        return 0
+    return sum(1 for line in open(path) if line.strip())
+
+def append_record(path: str, record: dict) -> None:
+    with open(path, "a") as f:
+        f.write(json.dumps(record) + "\n")
+```
+
+On restart, the script counts existing lines in each output file and continues from there. There is no in-memory state to lose. The disk is the cursor.
 
 ## The final shuffle
 
@@ -184,7 +243,18 @@ The output files end up sorted by topic. All the `useState` records first, then 
 
 The model would see all `useState` content in one window and learn it as a cluster instead of as part of a broader pattern.
 
-After all generation is done, the script shuffles each file with a fixed seed. Topics interleave. The seed makes it reproducible. Downstream stages get one continuous mixed stream of React content.
+After all generation is done, the script shuffles each file with a fixed seed.
+
+```python
+def shuffle_file(path: str, seed: int) -> None:
+    with open(path) as f:
+        lines = [line for line in f if line.strip()]
+    random.Random(seed).shuffle(lines)
+    with open(path, "w") as f:
+        f.writelines(lines)
+```
+
+Topics interleave. The seed makes it reproducible. Downstream stages get one continuous mixed stream of React content.
 
 ---
 
