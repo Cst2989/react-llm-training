@@ -34,7 +34,17 @@ What we need are three files, each one feeding a different training stage:
 
 **`dpo.jsonl`** — 2.5K preference triples: a prompt, a "chosen" (correct) answer, and a "rejected" (plausibly wrong) answer. Used in Direct Preference Optimization, where the model learns to push probability away from outdated patterns and toward correct ones.
 
-State passes between stages as files on disk. Each stage reads only the file it needs and never holds in-memory state from the one before.
+Generating these files is what we call Stage 0. The training itself is split into five more stages, each one its own Python script:
+
+- **Stage 1** — train a tokenizer on `prose.jsonl` (turn text into integer IDs the model can compute on)
+- **Stage 2** — pretrain the model on the tokenized prose, the long one, 18-30 hours
+- **Stage 3** — fine-tune the pretrained model on `sft.jsonl`
+- **Stage 4** — apply DPO using `dpo.jsonl`
+- **Stage 5** — load the final model and actually chat with it
+
+The scripts don't import from each other. They don't share memory. They don't even run in the same Python process. Each one reads its inputs from disk, writes its outputs to disk, and exits. The next stage starts fresh.
+
+Why bother with that? Because each stage takes hours, and crashes happen. If Stage 2 dies 14 hours into pretraining, you don't want to regenerate 100K paragraphs and re-train the tokenizer to get back to where you were. You re-run Stage 2 against the existing files. The disk is the only thing that survives between runs, so the disk is the source of truth.
 
 3️⃣ Vocabulary discipline
 
