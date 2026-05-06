@@ -4,6 +4,8 @@ Three filters per design: length, vocabulary banlist, format.
 Each returns True if the record passes, False otherwise.
 """
 
+import re
+
 # Per DESIGN_0
 PARAGRAPH_MIN_LEN = 50
 PARAGRAPH_MAX_LEN = 500
@@ -21,4 +23,30 @@ def qa_length_ok(question: str, answer: str) -> bool:
         return False
     if len(answer) < len(question):
         return False
+    return True
+
+
+# Words and phrases we never want in the corpus (per DESIGN_0).
+# We match whole words case-insensitively; phrases match as substrings.
+BANNED_WORDS = {
+    "leverage", "utilize", "robust", "comprehensive", "seamlessly",
+}
+BANNED_PHRASES = {
+    "in this article", "as mentioned", "let's", "we'll",
+}
+
+_BANNED_WORD_RE = re.compile(
+    r"\b(" + "|".join(re.escape(w) for w in BANNED_WORDS) + r")\b",
+    re.IGNORECASE,
+)
+
+
+def vocabulary_ok(text: str) -> bool:
+    """Reject text containing any banlisted word or phrase."""
+    if _BANNED_WORD_RE.search(text):
+        return False
+    lowered = text.lower()
+    for phrase in BANNED_PHRASES:
+        if phrase in lowered:
+            return False
     return True

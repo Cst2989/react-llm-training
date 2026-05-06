@@ -1,4 +1,4 @@
-from gen_filters import paragraph_length_ok, qa_length_ok
+from gen_filters import paragraph_length_ok, qa_length_ok, vocabulary_ok
 
 
 def test_paragraph_length_accepts_in_range():
@@ -39,3 +39,30 @@ def test_qa_length_rejects_answer_too_long():
     q = "What is useState?"
     a = "x" * 601
     assert not qa_length_ok(q, a)
+
+
+def test_vocabulary_accepts_clean_text():
+    assert vocabulary_ok("useState is a React hook for component state.")
+
+
+def test_vocabulary_rejects_banlisted_word():
+    assert not vocabulary_ok("You can leverage useState to manage state.")
+    assert not vocabulary_ok("useState lets you utilize component state.")
+    assert not vocabulary_ok("This is a robust solution.")
+
+
+def test_vocabulary_case_insensitive():
+    assert not vocabulary_ok("Leverage useState.")
+    assert not vocabulary_ok("UTILIZE useState.")
+
+
+def test_vocabulary_only_matches_whole_words():
+    # "lets" should not falsely match the banlisted "let's"
+    assert vocabulary_ok("useState lets you store values.")
+    # The phrase "let's" is banlisted
+    assert not vocabulary_ok("let's look at useState.")
+
+
+def test_vocabulary_rejects_phrases():
+    assert not vocabulary_ok("In this article we cover useState.")
+    assert not vocabulary_ok("As mentioned, useState returns a tuple.")
