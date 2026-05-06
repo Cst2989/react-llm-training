@@ -1,0 +1,281 @@
+---
+name: writing-articles
+description: Drafting and editing technical articles in Dan Neciu's voice for the articles/ folder of this project (the react-tiny-llm series) or similar long-form pieces. Use when writing a new article, rewriting a section, or auditing draft prose against the established style.
+---
+
+# Writing Articles in Dan Neciu's Voice
+
+This skill captures the voice rules extracted from auditing six published articles in `docs/examples/` plus edits applied to the first article in `articles/`. Use it whenever drafting or editing prose for `articles/` (or any piece meant to read like Dan's other writing).
+
+## The shape of a Dan article
+
+**Frontmatter (required):**
+
+```markdown
+---
+title: "Sentence-case title with a strong claim or hook"
+excerpt: "One line that previews the punchline, not the topic."
+publishDate: YYYY-MM-DD
+image: '~/assets/images/articles/<slug>.png'
+category: 'JavaScript' | 'React' | 'AI' | 'Machine Learning' | etc.
+readTime: 'N min read'
+tags: ['Tag1', 'Tag2', 'Tag3', 'Tag4', 'Tag5']
+---
+```
+
+**Standard structure:**
+1. Concrete opener (a moment, a scenario, a question) — anchors the abstract topic to something the reader has experienced
+2. The claim or tension — what's wrong with the default, what's surprising, what the reader will learn
+3. Body in `## Title-Case Headers` that state arguments, not just topics
+4. Closing punch — short, calls back to the opener, resolves the tension
+5. Optional `## References` with bullet links
+6. Optional course CTA at the very end
+
+## Voice rules
+
+### 1. Open with a concrete moment
+
+| Yes | No |
+|---|---|
+| "Last month, I opened a pull request from a colleague." | "useEffect is one of the most misunderstood hooks in React." |
+| "Three days ago, I had a problem." | "Today we'll look at custom ESLint rules." |
+| "If you've ever connected Claude to Figma..." | "MCP is a protocol for AI agents." |
+
+The opener is a story, a scenario, or a question the reader has already silently asked. Never an abstract topic introduction.
+
+### 2. First person, direct, unhedged
+
+- "I started naming my effect functions about a year ago."
+- "I'll take that deal."
+- "I've seen this done wrong at large enterprises."
+
+Confident but never preachy. Contractions everywhere (`don't`, `it's`, `you're`). No "this article will explore", no "as we'll see", no "in conclusion".
+
+### 3. Knock down the obvious-but-wrong default
+
+The argumentative spine of most articles:
+- Most devs reach for X (the default)
+- Why X is wrong / where it falls down
+- What to do instead
+
+Examples:
+- "Most devs reach for WebSockets the moment they hear 'real-time.' It's muscle memory at this point. … But if your data only flows in one direction, you probably don't need WebSockets."
+- "The obvious answer is 'scrape Stack Overflow and the React docs.' That answer is wrong."
+
+Frame the default sympathetically (you've done it too), then dismantle it.
+
+### 4. Specific numbers, never vague magnitudes
+
+| Yes | No |
+|---|---|
+| "200 lines, four useEffect calls" | "a long file with several effects" |
+| "50-100K employee companies" | "large enterprises" |
+| "$15-30 instead of $100+" | "much cheaper" |
+| "spent a solid minute reading through" | "took a while to read" |
+| "3,300 batches for the prose dataset alone" | "thousands of API calls" |
+
+Concrete numbers anchor the reader. If you can find a real number, use it.
+
+### 5. Short paragraphs. Single-sentence emphasis.
+
+Long paragraphs are split aggressively. Single-sentence paragraphs carry weight:
+
+> That last comment stuck with me.
+
+> That's it. That's the entire architecture.
+
+> Name your effects.
+
+When a sentence is doing real work, give it a paragraph of its own. The reader's eye gets a beat to absorb it.
+
+### 6. Headers state claims, not topics
+
+| Yes | No |
+|---|---|
+| `## The default is wrong` | `## Background` |
+| `## Naming Reveals Too Much Responsibility` | `## Naming` |
+| `## Where SSE wins` / `## Where WebSockets win` | `## Comparison` |
+| `## Five Effects Became Three` | `## Refactoring` |
+
+A header should make a mini-argument or set up a tension. The reader scrolling through should be able to read just the headers and get the gist.
+
+### 7. Self-aware asides in parentheses
+
+Used sparingly, parenthetical asides add personality without breaking flow:
+
+- "(again)" — when noting a recurring pattern
+- "(maybe ilegal I dont know I'm not Mark Zuckerberg)"
+- "(now Stage 4, slated for ES2027)"
+
+The aside is specific and slightly funny. Not generic ("by the way", "interestingly").
+
+### 8. Define terms in a single bold sentence
+
+When introducing a technical term:
+
+- "An **iterator** is an object that produces values one at a time, on demand."
+- "A **tool** is a named function our app exposes to agents, with typed inputs defined by a JSON Schema."
+
+Bold the term, define it in one sentence, move on.
+
+### 9. Acknowledge tradeoffs honestly
+
+Don't oversell. Show the other side:
+
+- "Sure. WebSocket is a browser API too."
+- "There's a case for WebSockets specifically in AI chat: you keep the session alive on the same connection."
+- "I'd rather configure CORS than leave tokens sitting in the JS runtime."
+
+The reader trusts you more when you've already conceded the obvious counter-arguments.
+
+### 10. Anchor abstract claims in real-world experience
+
+| Abstract | Anchored |
+|---|---|
+| "Storing tokens in localStorage is risky." | "I've seen this done wrong at large enterprises. 50-100K employee companies storing tokens in localStorage." |
+| "Refactoring effects can simplify components." | "About a year ago, I was working on a Next.js project with five effects in a Mapbox component… Five effects became three." |
+
+When stating a principle, follow it with a moment from your own work.
+
+### 11. The closing line calls back to the opener
+
+The last line of the article is short, punchy, and resolves the tension introduced at the top:
+
+- After 5,000 words on naming useEffect: **"Name your effects."**
+- After arguing for SSE over WebSockets: **"It doesn't get simpler than `Content-Type: text/event-stream` and a `res.write()`."**
+- After arguing not to default to WebSockets: **"It's always a mistake."**
+
+Short. Definitive. Earned by the article.
+
+## Anti-patterns (do not write)
+
+### A. Triple-parallel "No X. No Y. No Z."
+
+This is the cardinal sin. The user has flagged this pattern multiple times.
+
+**Don't:**
+- "No timestamps. No per-request IDs. No 'today's date is...' preamble."
+- "No markdown code fences. No HTML tags. No smart quotes."
+- "They don't import from each other. They don't share memory. They don't even run in the same Python process."
+
+**Why it's bad:** Mechanical rhythm, sounds like a checklist read aloud, telegraphs that the writer ran out of variation.
+
+**Do instead — weave the items into a sentence:**
+- "Anything that varies — a timestamp, a request ID, even a 'today's date is…' preamble — invalidates the cache for everything after it."
+- "Reject markdown code fences, HTML tags, and smart quotes — anything we don't want the model reproducing later."
+- "The scripts are fully decoupled — they don't import from each other, share memory, or even run in the same Python process."
+
+**General rule:** If you find yourself writing three parallel short sentences in a row, stop. Either fold them into one sentence with em-dashes/commas, or vary the structure so each sentence has a different shape.
+
+This applies to:
+- "X is too Y. X is too Y. Too many X."
+- "They don't X. They don't Y. They don't Z."
+- "No X. No Y. No Z."
+- "X would Y. X would Y. X would Y."
+- Any 3-in-a-row parallel construction.
+
+(Two-in-a-row is usually fine — it reads as deliberate contrast. Three is the threshold.)
+
+### B. Referencing things the reader hasn't been introduced to
+
+If you mention "Stage 3" or "the cache breakpoint" or "the postprocess layer", make sure the reader already knows what that is. Each section must follow naturally from what the reader now knows.
+
+When the spec mentions "Stage 1 reads prose.jsonl", check whether the reader has been told what Stage 1 is. If not, either (a) introduce the stages first, or (b) phrase it without referencing the stage number.
+
+### C. Generic self-deprecation as filler
+
+| Don't | Do |
+|---|---|
+| "It's something I had to learn the hard way." | "Three days ago, I had a problem." |
+| "It took me a while to internalize." | (cut entirely, or replace with the specific moment) |
+| "I'm not the smartest person on this." | (cut) |
+
+Self-aware asides should be specific (the Mark Zuckerberg joke). Generic humility is filler.
+
+### D. Passive / corporate openings to sections
+
+| Don't | Do |
+|---|---|
+| "The pipeline produces three files." | "What we need are three files." |
+| "Three datasets are required." | "We need three datasets." |
+| "It is important to note…" | (cut) |
+
+Use active voice. Frame in terms of what the reader/we need or want, not what some abstract system does.
+
+### E. Vague punchlines that don't add information
+
+If a sentence summarizes without saying anything new, cut it.
+
+| Don't | Do |
+|---|---|
+| "Eight is the sweet spot." (right after explaining why we chose 8 — adds nothing) | (cut, the prior sentences already justified the number) |
+| "It's the best of both worlds." | (cut, or be specific about what it actually gives you) |
+| "It just works." | (cut, or describe what "works" means concretely) |
+
+### F. Stacking adverbial intensifiers
+
+`exactly`, `really`, `actually`, `literally`, `truly`, `simply` — used once for emphasis, fine. Stacked, they weaken the sentence.
+
+| Don't | Do |
+|---|---|
+| "It's really, actually, literally the simplest solution." | "It's the simplest solution." |
+| "We exactly need to actually constrain it." | "We need to constrain it." |
+
+### G. Lists when prose flows
+
+If three items naturally fit a sentence, write a sentence. Reach for bullets when:
+- The items are genuinely enumerable (steps, requirements, options)
+- The list will be referenced later
+- Items are long enough that prose would be unreadable
+
+Default to prose. Bullets are not free.
+
+### H. Headers without arguments
+
+| Don't | Do |
+|---|---|
+| `## Background` | `## The default is wrong` |
+| `## How it works` | `## Your code is a tree` |
+| `## Conclusion` | `## Pick the right tool` |
+
+If the header doesn't make a claim or set up a question, rename it.
+
+## Project-specific rules (react-tiny-llm article series)
+
+- The series narrates building a tiny LLM end-to-end, one stage per article.
+- Use **"we"** when narrating shared work on this project (it's the natural framing for "we built X"). Switch to **"you"** for advice the reader can apply.
+- Each article ends with a one-line teaser for the next stage. Make it specific:
+  - Good: "Next: tokenization. We turn the prose corpus into the 8,192-token vocabulary the model will compute on. That's where you find out 'useState' isn't one token — it's two."
+  - Bad: "In the next article, we'll cover tokenization."
+- Reference the actual files (`prose.jsonl`, `gen_filters.py`) by name when relevant. The series is a real codebase.
+- Keep stage numbers consistent with the README pipeline:
+  - Stage 0: data generation
+  - Stage 1: tokenizer
+  - Stage 2: pretraining
+  - Stage 3: SFT
+  - Stage 4: DPO
+  - Stage 5: chat/inference
+- For this series the user requested **no code blocks** in the prose-focused articles — focus on what we did, why, and what patterns we used. Code is for the implementation; the article explains the thinking.
+
+## When editing existing prose
+
+Before reading the full draft, scan for the anti-patterns:
+1. **Search for triple-parallel constructions.** Anywhere you see three short sentences in a row with the same structure (`No X. No Y. No Z.` / `X is too Y. X is too Y.` / `They don't X. They don't Y.`), flag and rewrite.
+2. **Search for orphaned references.** Any mention of `Stage N`, a file name, a function name, or a concept that hasn't been introduced earlier in the article.
+3. **Search for vague magnitudes.** "Many", "several", "various", "numerous", "much" — replace with a specific number or cut.
+4. **Search for filler intensifiers.** `really`, `actually`, `literally`, `simply` stacked or unmotivated.
+5. **Check the closing line.** Is it short? Does it call back to the opener? Does it resolve the tension?
+6. **Check each header.** Does it state a claim, or is it just a topic?
+
+Apply fixes and explain in the commit message what changed and why.
+
+## Calibration: what success looks like
+
+A successful article passes this read-aloud test:
+- The opener makes the reader want to keep reading
+- Each header earns its place
+- No sentence-rhythm tic repeats more than twice
+- Every abstract claim has a number or a story attached
+- The closing line could be tweeted on its own
+
+When in doubt, compare against `docs/examples/sse-vs-websockets.md` and `docs/examples/name-your-effects.md` — those are the canonical voice references for this skill.

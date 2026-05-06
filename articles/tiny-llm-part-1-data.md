@@ -10,9 +10,11 @@ tags: ['LLM', 'Machine Learning', 'AI', 'Training', 'Synthetic Data']
 
 Let's say you want to train a tiny 10-million-parameter LLM that answers React questions. Like Sonnet, but a thousand times smaller, running on your laptop, and only good at one thing.
 
-The first decision isn't the model architecture. It's not the training loop. It's data.
+The first decision isn't the model architecture or the training loop, it's the data.
 
-The obvious answer is "scrape Stack Overflow and the React docs." That answer is wrong (and maybe ilegal I dont know I'm not Mark Zuckerberg). Here's what we actually built, eight pieces at a time.
+The obvious answer is "scrape Stack Overflow and the React docs." That answer is wrong (and maybe ilegal I dont know I'm not Mark Zuckerberg). 
+
+Here's what we actually built, eight pieces at a time.
 
 ## The capacity problem
 
@@ -42,7 +44,7 @@ Generating these files is what we call Stage 0. The training itself is split int
 - **Stage 4** — apply DPO using `dpo.jsonl`
 - **Stage 5** — load the final model and actually chat with it
 
-The scripts don't import from each other. They don't share memory. They don't even run in the same Python process. Each one reads its inputs from disk, writes its outputs to disk, and exits. The next stage starts fresh.
+The scripts are fully decoupled — they don't import from each other, share memory, or even run in the same Python process. Each one reads its inputs from disk, writes its outputs to disk, and exits. The next stage starts fresh.
 
 Why bother with that? Because each stage takes hours, and crashes happen. If Stage 2 dies 14 hours into pretraining, you don't want to regenerate 100K paragraphs and re-train the tokenizer to get back to where you were. You re-run Stage 2 against the existing files. 
 
@@ -52,11 +54,17 @@ The disk is the only thing that survives between runs, so the disk is the source
 
 Stage 0, the part this article is about, is a Python script that calls Claude in a loop until the three files are full.
 
-Each iteration is the same shape: pick a topic according to the quota (`useEffect`, `useState`, etc.), build a prompt, send it to the Anthropic API, parse back a JSON array of records, run each record through quality filters, append the survivors to disk. Then repeat. For the prose dataset alone, this runs about 3,300 times before the file hits 100K records.
+Each iteration is the same shape: pick a topic according to the quota (`useEffect`, `useState`, etc.), build a prompt, send it to the Anthropic API, parse back a JSON array of records, run each record through quality filters, append the survivors to disk. 
 
-We ask Claude for 30 records per call, not 1. The API has fixed per-request overhead — network round-trip, the system prompt being read, etc. — so batching cuts that overhead by 30x. And we run up to 8 calls concurrently with `asyncio.Semaphore`. Sequential would take a week. Unbounded would slam the rate limits and lose half the calls to retries. Eight is the sweet spot.
+Then repeat. For the prose dataset alone, this runs about 3,300 times before the file hits 100K records.
 
-The model we ask is a recent Claude — Sonnet 4.6 by default. A cheaper or older model would generate data with exactly the diversity we're trying to avoid. Quality of generation directly determines quality of training, so the model choice is the one place we don't compromise on cost.
+We ask Claude for 30 records per call, not 1. The API has fixed per-request overhead — network round-trip, the system prompt being read, etc. — so batching cuts that overhead by 30x. And we run up to 8 calls concurrently with `asyncio.Semaphore`. 
+
+Sequential would take a week. Unbounded would slam the rate limits and lose half the calls to retries.
+
+The model we ask is a recent Claude — Sonnet 4.6 by default. A cheaper or older model would generate data with exactly the diversity we're trying to avoid. 
+
+Quality of generation directly determines quality of training, so the model choice is the one place we don't compromise on cost.
 
 The next sections are about how to constrain what Claude actually writes.
 
@@ -64,21 +72,25 @@ The next sections are about how to constrain what Claude actually writes.
 
 The system prompt that generates each paragraph contains a vocabulary guide. **"use" not "leverage". "make" not "instantiate". "show" not "render"** (except when describing the React render method). "fast" not "performant".
 
-This is the whole game.
-
 The model has 8K vocabulary tokens to learn. If we let Claude generate freely, it gives us every synonym imaginable and we waste 30% of capacity on "modify" vs "mutate" vs "change". So we constrain. The same word every time.
 
-The system prompt is also locked to 2-5 sentence paragraphs, present tense, no first person, no rhetorical questions, no markdown. The narrower we keep it, the more capacity the model has for the topics it does cover.
+The system prompt is also locked to 2-5 sentence paragraphs, present tense, no first person, no rhetorical questions, no markdown. 
 
-4️⃣ Topic quotas
+The narrower we keep it, the more capacity the model has for the topics it does cover.
+
+## Topic quotas
 
 React is a big domain. We don't sample evenly across it. We set quotas.
 
-`useEffect` gets 15% because it's the most-discussed hook. `useState` gets 10%. `useMemo` and `useCallback` get 5% each. "Common mistakes" gets 8% because it generates the kind of "why does this happen" question developers actually ask. Sixteen topics, weights summing to 1.0, every batch picks a topic and the model generates content for that topic.
+`useEffect` gets 15% because it's the most-discussed hook. `useState` gets 10%. `useMemo` and `useCallback` get 5% each. "Common mistakes" gets 8% because it generates the kind of "why does this happen" question developers actually ask. 
 
-The narrower the topic set, the more capacity per topic. We don't include Next.js, Redux, testing, or bundling. Not because they're not React-adjacent. Because adding them halves the capacity available for actual React.
+Sixteen topics, weights summing to 1.0, every batch picks a topic and the model generates content for that topic.
 
-5️⃣ Quality filters as the safety net
+The narrower the topic set, the more capacity per topic. 
+
+We don't include Next.js, Redux, testing, or bundling. Not because they're not React-adjacent. Because adding them halves the capacity available for actual React.
+
+## Quality filters as the safety net
 
 We don't trust the model 100%. Every generated record passes through three filters before it's allowed on disk:
 
@@ -86,19 +98,25 @@ We don't trust the model 100%. Every generated record passes through three filte
 
 **Vocabulary banlist.** "Leverage", "utilize", "robust", "comprehensive", "seamlessly" — and every inflection of each. "In this article", "as mentioned", "let's", "we'll". The model occasionally slips even with a strict system prompt; the filter catches the slip.
 
-**Format.** No markdown code fences. No HTML tags. No smart quotes. Anything we don't want the model to reproduce in training, we strip out at the source.
+**Format.** Reject markdown code fences, HTML tags, and smart quotes — anything we don't want the model reproducing in its own outputs later.
 
-If a record fails any filter, it's logged with the reason and we ask the API for another. The final dataset has only records that passed all three.
+If a record fails any filter, it's logged with the reason and we ask the API for another. 
 
-6️⃣ Prompt caching is most of the cost story
+The final dataset has only records that passed all three.
 
-The system prompt is roughly 600 tokens. We send it thousands of times — once per batch of 30 paragraphs, ~3,300 batches for the prose dataset alone. Without caching, you pay the full input price every call. With caching: 1.25x the first time (cache write), then 0.1x for every subsequent call (cache read).
+## Prompt caching is most of the cost story
 
-That saves about 80% of input tokens across the run. The full data generation lands at $15-30 instead of $100+.
+The system prompt is roughly 600 tokens. We send it thousands of times — once per batch of 30 paragraphs, ~3,300 batches for the prose dataset alone. 
+
+Without caching, you pay the full input price every call. 
+
+With caching: 1.25x the first time (cache write), then 0.1x for every subsequent call (cache read).
+
+That saves about 80% of input tokens across the run which makes the full data generation cost at $15-30 instead of $100+.
 
 The whole architecture of the prompts is built around this one feature.
 
-The system prompt has to be byte-stable across calls. No timestamps. No per-request IDs. No "today's date is..." preamble. Anything that varies invalidates the cache for everything after it. The variable bits — "Generate 30 paragraphs about useState" — go in the user message, after the cache breakpoint.
+The system prompt has to be byte-stable across calls. Anything that varies — a timestamp, a request ID, even a "today's date is…" preamble — invalidates the cache for everything after it. The variable bits ("Generate 30 paragraphs about useState") go in the user message, after the cache breakpoint.
 
 If you don't think about caching when you design the prompt, you pay 5x for the same output. I see this in production code all the time.
 
