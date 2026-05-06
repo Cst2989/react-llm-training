@@ -14,7 +14,7 @@ The first decision isn't the model architecture or the training loop, it's the d
 
 The obvious answer is "scrape Stack Overflow and the React docs." That answer is wrong (and maybe ilegal I dont know I'm not Mark Zuckerberg). 
 
-Here's what we actually built, eight pieces at a time.
+We need React data, and what better way to get it than using Claude itself. This is part 1 of a 5-part series. In this part, we build a Python script that calls the Claude API to generate a ~60MB dataset to train our model on, for under $50 in API costs.
 
 ## The capacity problem
 
@@ -35,6 +35,21 @@ What we need are three files, each one feeding a different training stage:
 **`sft.jsonl`** — 8K question-and-answer pairs in a fixed `Q: ... \nA: ...` template. Used in supervised fine-tuning, where the model learns the *format* of an answer.
 
 **`dpo.jsonl`** — 2.5K preference triples: a prompt, a "chosen" (correct) answer, and a "rejected" (plausibly wrong) answer. Used in Direct Preference Optimization, where the model learns to push probability away from outdated patterns and toward correct ones.
+
+One line per file looks like this:
+
+```json
+// prose.jsonl
+{"text": "useState is a React hook that lets a component remember a value between renders. You call it with an initial value, and it returns an array with the current value and a setter function."}
+
+// sft.jsonl
+{"prompt": "Q: How do I prevent a component from re-rendering too often?\nA:", "response": " Wrap the component with React.memo. This makes React skip re-rendering when props have not changed."}
+
+// dpo.jsonl
+{"prompt": "Q: How do I prevent a component from re-rendering too often?\nA:", "chosen": " Wrap the component with React.memo...", "rejected": " You should use shouldComponentUpdate in your class component to control re-renders."}
+```
+
+Note the leading space on every `response` and `chosen` field. BPE tokenizers treat ` Use` and `Use` as different tokens, so we always emit one leading space and never make the model learn both forms.
 
 Generating these files is what we call Stage 0. The training itself is split into five more stages, each one its own Python script:
 
@@ -82,6 +97,22 @@ The narrower we keep it, the more capacity the model has for the topics it does 
 
 React is a big domain. We don't sample evenly across it. We set quotas.
 
+```python
+TOPICS = {
+    "useState": 0.10,
+    "useEffect": 0.15,           # most-discussed hook
+    "useMemo": 0.05,
+    "useCallback": 0.05,
+    "useRef": 0.04,
+    "useContext": 0.04,
+    "useReducer": 0.03,
+    "components_props": 0.10,
+    "rendering": 0.08,
+    "common_mistakes": 0.08,     # "why does X happen" questions
+    # ... 6 more, weights sum to 1.0
+}
+```
+
 `useEffect` gets 15% because it's the most-discussed hook. `useState` gets 10%. `useMemo` and `useCallback` get 5% each. "Common mistakes" gets 8% because it generates the kind of "why does this happen" question developers actually ask. 
 
 Sixteen topics, weights summing to 1.0, every batch picks a topic and the model generates content for that topic.
@@ -112,25 +143,46 @@ Without caching, you pay the full input price every call.
 
 With caching: 1.25x the first time (cache write), then 0.1x for every subsequent call (cache read).
 
-That saves about 80% of input tokens across the run which makes the full data generation cost at $15-30 instead of $100+.
+That saves about 80% of input tokens across the run, which puts the full data generation at $15-30 instead of $100+.
 
 The whole architecture of the prompts is built around this one feature.
 
-The system prompt has to be byte-stable across calls. Anything that varies — a timestamp, a request ID, even a "today's date is…" preamble — invalidates the cache for everything after it. The variable bits ("Generate 30 paragraphs about useState") go in the user message, after the cache breakpoint.
+The system prompt has to be byte-stable across calls. Anything that varies — a timestamp, a request ID, even a "today's date is…" preamble — invalidates the cache for everything after it. 
 
-If you don't think about caching when you design the prompt, you pay 5x for the same output. I see this in production code all the time.
+The variable bits ("Generate 30 paragraphs about useState") go in the user message, after the cache breakpoint:
 
-7️⃣ Append-only writes mean it's resumable
+```python
+response = await client.messages.create(
+    model="claude-sonnet-4-6",
+    system=[{
+        "type": "text",
+        "text": SYSTEM_PROMPT,                    # ~600 tokens, byte-stable
+        "cache_control": {"type": "ephemeral"},   # cache this prefix
+    }],
+    messages=[{
+        "role": "user",
+        "content": "Generate 30 paragraphs about useState.",  # varies per call
+    }],
+)
+```
+
+The `cache_control` marker tells the API to cache everything up to that point. The user message comes after, so it's outside the cached prefix. Same system prompt, different user message — the cache hits every time.
+
+If you don't think about caching when you design the prompt, you pay 5x for the same output.
+
+## Append-only writes mean it's resumable
 
 A 4-8 hour run will crash. Network blip, rate limit, your laptop closing. Crashes happen.
 
-Every record is written to disk in append mode the moment it passes the filters. Crashing mid-batch loses at most one batch, not the run. On restart, the script counts existing lines in each output file and continues from there. Re-running a finished generation is a no-op.
+Every record is written to disk in append mode the moment it passes the filters. Crashing mid-batch loses at most one batch, not the entire run. 
 
-There is no in-memory state to lose. The program is a cursor; the disk is the source of truth.
+On restart, the script counts existing lines in each output file and continues from there.
 
-8️⃣ The final shuffle
+## The final shuffle
 
-The output files end up sorted by topic. All the `useState` records first, then all the `useEffect`, then `useMemo`. This is bad for training. The model would see all `useState` content in one window and learn it as a cluster instead of as part of a broader pattern.
+The output files end up sorted by topic. All the `useState` records first, then all the `useEffect`, then `useMemo`. This is bad for training. 
+
+The model would see all `useState` content in one window and learn it as a cluster instead of as part of a broader pattern.
 
 After all generation is done, the script shuffles each file with a fixed seed. Topics interleave. The seed makes it reproducible. Downstream stages get one continuous mixed stream of React content.
 
@@ -138,6 +190,6 @@ After all generation is done, the script shuffles each file with a fixed seed. T
 
 PS: why don't we just buy a curated React dataset? Because at this scale and shape, it doesn't exist. The whole point of this exercise — the article series this is part 1 of — is to walk every stage of how a real LLM gets built, at a scale that fits on a laptop.
 
-The data stage is where most of the leverage lives. Get this wrong and every stage downstream produces garbage no matter how clean the training code is. The model only learns what you feed it.
+The data stage is where most of the leverage lives.
 
 Next: tokenization. We take the prose corpus and turn it into the 8,192-token vocabulary the model will actually compute on. That's where the leading-space discipline from the SFT format starts to pay off, and where you find out that "useState" isn't one token — it's two.
