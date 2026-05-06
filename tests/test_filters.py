@@ -1,4 +1,5 @@
 from gen_filters import paragraph_length_ok, qa_length_ok, vocabulary_ok
+from gen_filters import format_ok, validate_paragraph, validate_qa
 
 
 def test_paragraph_length_accepts_in_range():
@@ -83,3 +84,56 @@ def test_vocabulary_rejects_inflected_forms():
     assert not vocabulary_ok("This is robustly designed.")
     assert not vocabulary_ok("It is comprehensively documented.")
     assert not vocabulary_ok("The integration is seamless.")
+
+
+def test_format_accepts_plain_text():
+    assert format_ok("useState is a React hook.")
+
+
+def test_format_rejects_markdown_fences():
+    assert not format_ok("Use ```useState()``` to get state.")
+    assert not format_ok("```js\nuseState()\n```")
+
+
+def test_format_rejects_html():
+    assert not format_ok("Use <code>useState</code> for state.")
+    assert not format_ok("State is <b>important</b>.")
+
+
+def test_format_rejects_non_ascii_quotes():
+    # Smart quotes
+    assert not format_ok("useState is a “hook”.")
+    assert not format_ok("It’s a hook.")
+
+
+def test_validate_paragraph_combines_all_filters():
+    good = "useState is a React hook. It lets a component remember a value between renders. The setter triggers a re-render."
+    ok, reason = validate_paragraph(good)
+    assert ok, reason
+
+    too_short, reason = validate_paragraph("Short.")
+    assert not too_short
+    assert "length" in reason.lower()
+
+    bad_vocab, reason = validate_paragraph(
+        "useState lets you leverage component state. " * 2
+    )
+    assert not bad_vocab
+    assert "vocab" in reason.lower()
+
+    bad_format, reason = validate_paragraph(
+        "useState is a hook ```js\nuseState()\n``` for state, used widely in React apps."
+    )
+    assert not bad_format
+    assert "format" in reason.lower()
+
+
+def test_validate_qa_combines_all_filters():
+    q = "What is useState?"
+    a = "useState is a React hook that returns a value and a setter function for that value."
+    ok, reason = validate_qa(q, a)
+    assert ok, reason
+
+    bad_a = "leverage useState in your component for state management benefits."
+    not_ok, reason = validate_qa(q, bad_a)
+    assert not not_ok

@@ -55,3 +55,42 @@ def vocabulary_ok(text: str) -> bool:
         if phrase in lowered:
             return False
     return True
+
+
+# Non-ASCII smart quotes that the model may emit.
+_BAD_QUOTES = ("“", "”", "‘", "’")  # left/right double quote, left/right single quote
+_HTML_TAG_RE = re.compile(r"<[a-zA-Z/][^>]*>")
+
+
+def format_ok(text: str) -> bool:
+    """Reject text with markdown code fences, HTML tags, or non-ASCII quotes."""
+    if "```" in text:
+        return False
+    if _HTML_TAG_RE.search(text):
+        return False
+    for q in _BAD_QUOTES:
+        if q in text:
+            return False
+    return True
+
+
+def validate_paragraph(text: str) -> tuple[bool, str]:
+    """Return (passed, reason). Reason is empty when passed."""
+    if not paragraph_length_ok(text):
+        return False, "length"
+    if not vocabulary_ok(text):
+        return False, "vocab"
+    if not format_ok(text):
+        return False, "format"
+    return True, ""
+
+
+def validate_qa(question: str, answer: str) -> tuple[bool, str]:
+    """Return (passed, reason)."""
+    if not qa_length_ok(question, answer):
+        return False, "length"
+    if not vocabulary_ok(question) or not vocabulary_ok(answer):
+        return False, "vocab"
+    if not format_ok(question) or not format_ok(answer):
+        return False, "format"
+    return True, ""
