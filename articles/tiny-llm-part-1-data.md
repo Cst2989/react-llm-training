@@ -16,7 +16,17 @@ The obvious answer is "scrape Stack Overflow and the React docs." That answer is
 
 We need React data, and what better way to get it than using Claude itself. This is part 1 of a 5-part series. In this part, we build a Python script that calls the Claude API to generate a ~60MB dataset to train our model on, for under $30 in API costs.
 
-The whole script splits into two jobs. The first job is making Claude's output usable as training data: a system prompt that pins the vocabulary, a topic-weighted sampler so the distribution stays where we want it, and three filters that reject anything that slipped through. The second job is keeping the run survivable: prompt caching reuses the same system prompt across thousands of calls and cuts the input bill by ~80%, and append-only JSONL writes records to disk one at a time so a crash mid-run never costs more than the current batch.
+What we're building:
+
+- **A system prompt** that pins Claude's vocabulary. Synonyms eat the model's 8K-token budget.
+
+- **A topic sampler.** The script picks what each batch is about, so the distribution doesn't drift.
+
+- **Three filters** for length, vocabulary, and format. They catch what the prompt missed.
+
+- **Prompt caching** on the system prompt. Same bytes every call — ~80% off the input bill.
+
+- **Append-only JSONL writes.** A crash mid-run loses one batch, not the afternoon.
 
 ## The capacity problem
 
