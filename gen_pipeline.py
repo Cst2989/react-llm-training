@@ -82,3 +82,64 @@ async def generate_prose(cfg: Config, client: Any) -> None:
         print(f"prose: {written}/{cfg.prose_target} written, {rejected} rejected so far")
 
     print(f"prose: done. {written} records, {rejected} rejected")
+
+
+async def generate_sft(cfg: Config, client: Any) -> None:
+    """Generate Q&A pairs until cfg.sft_target records exist on disk."""
+    existing = count_lines(cfg.sft_path)
+    if existing >= cfg.sft_target:
+        print(f"sft: already at {existing}/{cfg.sft_target}, skipping")
+        return
+    print(f"sft: starting at {existing}/{cfg.sft_target}")
+
+    rng = random.Random(cfg.seed + 1)  # different stream from prose
+    gen = AnthropicGenerator(
+        client=client,
+        model=cfg.model,
+        temperature=cfg.temperature,
+        max_concurrency=cfg.max_concurrency,
+        max_parse_retries=cfg.max_parse_retries,
+    )
+
+    written = existing
+    rejected = 0
+    while written < cfg.sft_target:
+        n_needed = cfg.sft_target - written
+        n_batches = max(1, min(cfg.max_concurrency, (n_needed + cfg.batch_size - 1) // cfg.batch_size))
+        topics = [weighted_topic_choice(TOPICS, rng) for _ in range(n_batches)]
+
+        async def one_batch(topic: str) -> list[dict]:
+            user = SFT_USER_TEMPLATE.format(n=cfg.batch_size, topic=topic)
+            try:
+                return await gen.generate_batch(SFT_SYSTEM, user)
+            except (ResponseParseError, Exception) as e:
+                print(f"  batch failed for topic={topic}: {e}")
+                return []
+
+        results = await asyncio.gather(*[one_batch(t) for t in topics])
+
+        for arr in results:
+            for item in arr:
+                if not isinstance(item, dict):
+                    rejected += 1
+                    continue
+                q = item.get("question", "")
+                a = item.get("answer", "")
+                if not isinstance(q, str) or not isinstance(a, str) or not q or not a:
+                    rejected += 1
+                    continue
+                ok, _reason = validate_qa(q, a)
+                if not ok:
+                    rejected += 1
+                    continue
+                rec = format_sft_record(q, a)
+                append_record(cfg.sft_path, rec)
+                written += 1
+                if written >= cfg.sft_target:
+                    break
+            if written >= cfg.sft_target:
+                break
+
+        print(f"sft: {written}/{cfg.sft_target} written, {rejected} rejected so far")
+
+    print(f"sft: done. {written} records, {rejected} rejected")
