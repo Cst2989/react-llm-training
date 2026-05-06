@@ -27,30 +27,21 @@ def qa_length_ok(question: str, answer: str) -> bool:
 
 
 # Words and phrases we never want in the corpus (per DESIGN_0).
-# We match whole words case-insensitively; phrases match as substrings.
+# We list inflected forms explicitly because the banlist is small and
+# explicit beats clever stemming for readability.
 BANNED_WORDS = {
-    "leverage", "utilize", "robust", "comprehensive", "seamlessly",
+    "leverage", "leverages", "leveraged", "leveraging",
+    "utilize", "utilizes", "utilized", "utilizing", "utilization",
+    "robust", "robustness", "robustly",
+    "comprehensive", "comprehensively",
+    "seamless", "seamlessly",
 }
 BANNED_PHRASES = {
     "in this article", "as mentioned", "let's", "we'll",
 }
 
-def _stem(word: str) -> str:
-    """Return a regex stem for a banlisted lemma that catches inflections.
-
-    Trailing silent 'e' is dropped (leverage -> leverag matches leveraging,
-    utilize -> utiliz matches utilizing/utilization). Adverbial '-ly' is
-    stripped (seamlessly -> seamless catches seamless).
-    """
-    if word.endswith("ly") and len(word) > 4:
-        word = word[:-2]
-    if word.endswith("e") and len(word) > 2:
-        word = word[:-1]
-    return word
-
-
 _BANNED_WORD_RE = re.compile(
-    r"\b(" + "|".join(re.escape(_stem(w)) for w in BANNED_WORDS) + r")\w*\b",
+    r"\b(" + "|".join(re.escape(w) for w in BANNED_WORDS) + r")\b",
     re.IGNORECASE,
 )
 
