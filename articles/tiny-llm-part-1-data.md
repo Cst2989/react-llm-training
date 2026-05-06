@@ -12,21 +12,21 @@ Let's say you want to train a tiny 10-million-parameter LLM that answers React q
 
 The first decision isn't the model architecture. It's not the training loop. It's data.
 
-The obvious answer is "scrape Stack Overflow and the React docs." That answer is wrong, and it's wrong in a way that took me a while to internalize. Here's what we actually built, eight pieces at a time.
+The obvious answer is "scrape Stack Overflow and the React docs." That answer is wrong (and maybe ilegal I dont know I'm not Mark Zuckerberg). Here's what we actually built, eight pieces at a time.
 
-1️⃣ The capacity problem
+## The capacity problem
 
 A model under ~125M parameters cannot learn coherent English from raw web text. Stack Overflow is too diverse. The React docs alone are too diverse. Too many ways to phrase the same idea, too many synonyms, too many topics that bleed into each other.
 
 The model spends 30% of its capacity learning that "useEffect" and "useState" are tokens that exist, with no leftover for grammar.
 
-The TinyStories paper from Microsoft Research showed the way out: constrained vocabulary plus consistent style lets sub-10M models produce fluent paragraphs. They did it for kids' stories. We're doing it for React.
+The TinyStories paper from Microsoft Research showed the way to do this: constrained vocabulary plus consistent style lets sub-10M models produce fluent paragraphs. 
 
-So we don't scrape. We generate.
+They did it for kids' stories. We're doing it for React.
 
-2️⃣ Three datasets, three jobs
+## Three datasets, three jobs
 
-The pipeline produces three files, each one feeding a different training stage:
+What we need are three files, each one feeding a different training stage:
 
 **`prose.jsonl`** — 100K self-contained paragraphs about React. Used in pretraining, where the model learns English and React vocabulary by predicting the next token over a huge stream of text.
 
@@ -34,7 +34,7 @@ The pipeline produces three files, each one feeding a different training stage:
 
 **`dpo.jsonl`** — 2.5K preference triples: a prompt, a "chosen" (correct) answer, and a "rejected" (plausibly wrong) answer. Used in Direct Preference Optimization, where the model learns to push probability away from outdated patterns and toward correct ones.
 
-State passes between stages as files on disk. Stage 1 reads `prose.jsonl`. Stage 3 reads `sft.jsonl`. Stage 4 reads `dpo.jsonl`. None of them know about each other.
+State passes between stages as files on disk. Each stage reads only the file it needs, writes its own output, and never holds in-memory state from the one before. If a later stage breaks, you don't redo the data generation. You re-run that stage.
 
 3️⃣ Vocabulary discipline
 
