@@ -34,7 +34,7 @@ What we need are three files, each one feeding a different training stage:
 
 **`dpo.jsonl`** — 2.5K preference triples: a prompt, a "chosen" (correct) answer, and a "rejected" (plausibly wrong) answer. Used in Direct Preference Optimization, where the model learns to push probability away from outdated patterns and toward correct ones.
 
-State passes between stages as files on disk. Each stage reads only the file it needs, writes its own output, and never holds in-memory state from the one before. If a later stage breaks, you don't redo the data generation. You re-run that stage.
+State passes between stages as files on disk. Each stage reads only the file it needs and never holds in-memory state from the one before.
 
 3️⃣ Vocabulary discipline
 
