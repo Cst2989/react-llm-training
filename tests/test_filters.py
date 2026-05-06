@@ -66,3 +66,20 @@ def test_vocabulary_only_matches_whole_words():
 def test_vocabulary_rejects_phrases():
     assert not vocabulary_ok("In this article we cover useState.")
     assert not vocabulary_ok("As mentioned, useState returns a tuple.")
+
+
+def test_vocabulary_rejects_inflected_forms():
+    """Banlist should match common inflections - the design's intent is to
+    exclude these LLM-cliche words in any grammatical form, not just the lemma."""
+    # Inflections of "leverage"
+    assert not vocabulary_ok("Many devs leveraged useState in 2023.")
+    assert not vocabulary_ok("This pattern leverages context.")
+    assert not vocabulary_ok("By leveraging useMemo we avoid recomputes.")
+    # Inflections of "utilize"
+    assert not vocabulary_ok("React components utilize hooks.")
+    assert not vocabulary_ok("Components utilizing hooks are common.")
+    assert not vocabulary_ok("This shows the utilization of useEffect.")
+    # Inflections of "robust" / "comprehensive" / "seamlessly"
+    assert not vocabulary_ok("This is robustly designed.")
+    assert not vocabulary_ok("It is comprehensively documented.")
+    assert not vocabulary_ok("The integration is seamless.")

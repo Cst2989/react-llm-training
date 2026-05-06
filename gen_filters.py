@@ -35,8 +35,22 @@ BANNED_PHRASES = {
     "in this article", "as mentioned", "let's", "we'll",
 }
 
+def _stem(word: str) -> str:
+    """Return a regex stem for a banlisted lemma that catches inflections.
+
+    Trailing silent 'e' is dropped (leverage -> leverag matches leveraging,
+    utilize -> utiliz matches utilizing/utilization). Adverbial '-ly' is
+    stripped (seamlessly -> seamless catches seamless).
+    """
+    if word.endswith("ly") and len(word) > 4:
+        word = word[:-2]
+    if word.endswith("e") and len(word) > 2:
+        word = word[:-1]
+    return word
+
+
 _BANNED_WORD_RE = re.compile(
-    r"\b(" + "|".join(re.escape(w) for w in BANNED_WORDS) + r")\b",
+    r"\b(" + "|".join(re.escape(_stem(w)) for w in BANNED_WORDS) + r")\w*\b",
     re.IGNORECASE,
 )
 
