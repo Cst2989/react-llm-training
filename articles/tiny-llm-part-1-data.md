@@ -16,6 +16,8 @@ The obvious answer is "scrape Stack Overflow and the React docs." That answer is
 
 We need React data, and what better way to get it than using Claude itself. This is part 1 of a 5-part series. In this part, we build a Python script that calls the Claude API to generate a ~60MB dataset to train our model on, for under $30 in API costs.
 
+What follows is how it actually works: a system prompt that locks Claude's vocabulary, sampling that decides which topic each batch covers, three quality filters before anything hits disk, prompt caching that drops the input bill by ~80%, and an append-only JSONL format that lets the whole run crash and resume without losing work.
+
 ## The capacity problem
 
 A model under ~125M parameters cannot learn coherent English from raw web text. Stack Overflow is too diverse. The React docs alone are too diverse. Too many ways to phrase the same idea, too many synonyms, too many topics that bleed into each other.
