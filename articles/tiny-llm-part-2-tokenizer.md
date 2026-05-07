@@ -8,11 +8,17 @@ readTime: '6 min read'
 tags: ['LLM', 'Machine Learning', 'BPE', 'Tokenizer', 'Training']
 ---
 
-The 30MB of React prose we generated in part 1 is text. Your model needs integers.
+The 30MB of React prose we generated in part 1 is text. Our model needs integers to understand it.
 
-That conversion is the tokenizer's job. The obvious answer is to grab GPT-2's tokenizer (or Llama's, or any pretrained one) and call it a day. That answer is wrong: a tokenizer trained on general internet text doesn't know `useState` is one concept, so it splits it into `use` + `State`. Multiply that across the corpus and 30% of our 256-token context length goes to multi-token forms of identifiers we already know are common.
+That conversion is the tokenizer's job. The obvious answer is to grab GPT-2's tokenizer (or Llama's, or any pretrained one) and call it a day. 
 
-The fix is 5 minutes of BPE training on our own data.
+But a tokenizer trained on general internet text doesn't know `useState` is one concept, so it splits it into `use` + `State`. 
+
+Multiply that across the entire dataset and 30% of our 256-token context length goes to multi-token forms of identifiers we already know are common.
+
+Then what we do is run 5 minutes of BPE training on our own data.
+
+BPE — Byte Pair Encoding — is the algorithm. It walks our dataset, finds the most frequent adjacent character pair, merges them into a new token, and repeats until it hits the target vocab size. Frequency decides the merges; we don't tell it which patterns matter.
 
 This is part 2 of a 5-part series. We use HuggingFace's `tokenizers` library to turn `prose.jsonl` into a single ~550KB `tokenizer.json` file that every later stage loads with one line.
 
@@ -30,9 +36,9 @@ What we're building:
 
 ## Why GPT-2's tokenizer wastes our budget
 
-Pretrained tokenizers come with their merges already locked. GPT-2's vocabulary was built from internet text, so it knows that "the" is one token, "ing" is one token, "https" is one token. It does not know `useState` is one token, because in GPT-2's training corpus that string was rare enough to never merit a merge.
+Pretrained tokenizers come with their merges already locked. GPT-2's vocabulary was built from internet text, so it knows that "the" is one token, "ing" is one token, "https" is one token. It does not know `useState` is one token, because in GPT-2's training dataset that string was rare enough to never merit a merge.
 
-When we encode `useState` with GPT-2, we get `use` + `State`. Two tokens. Same for `useEffect`, `useMemo`, `useCallback`, `useRef`, `useContext`. Six React hooks, twelve tokens, all to express things our corpus uses constantly.
+When we encode `useState` with GPT-2, we get `use` + `State`. Two tokens. Same for `useEffect`, `useMemo`, `useCallback`, `useRef`, `useContext`. Six React hooks, twelve tokens, all to express things our dataset uses constantly.
 
 We have an 8,192-token vocabulary and a 256-token context window. Every duplicate concept that gets multi-tokened is capacity we can't spend on grammar. The whole point of training our own tokenizer is to recover that capacity.
 
@@ -46,25 +52,23 @@ tokens = ["useState", "(", "0", ")"]                          # 4 tokens
 
 A typical Q&A pair runs about 130 tokens through GPT-2's tokenizer. Through ours it runs 68. That difference is the only reason we're doing this.
 
-## What BPE actually does
+## What BPE finds in our dataset
 
-**BPE** stands for Byte Pair Encoding. The algorithm has one trick.
-
-Start with a vocabulary of single characters. Walk the corpus and find the most frequent adjacent pair — say, `t` and `h`. Add `th` to the vocabulary as a new token. Replace every occurrence of the pair with the new token. Repeat. After 8,192 merges, the most-frequently-adjacent character sequences in the corpus each have their own token.
+Walked through on a tiny input, the algorithm looks like this:
 
 ```python
 # step 1: count adjacent pairs
 "the cat" -> [t,h,e, ,c,a,t]    # adjacent pairs: th, he, e_, _c, ca, at
 
-# step 2: merge the most common (th in this corpus)
+# step 2: merge the most common (th in this dataset)
 "the cat" -> [th,e, ,c,a,t]
 
 # step 3: repeat until vocab_size hit
 ```
 
-The merges that win are the ones that appear most often. On general English text those are `the`, `ing`, `tion`. On our React corpus they're `Ġuse`, `Ġcomp`, `useState`, `useEffect`. We don't have to tell BPE what to merge — frequency does the work.
+The merges that win are the ones that appear most often. On general English text those are `the`, `ing`, `tion`. On our React dataset they're `Ġuse`, `Ġcomp`, `useState`, `useEffect`. That's the whole reason we train our own — same algorithm, different dataset, different merges.
 
-We don't implement BPE from scratch. The HuggingFace `tokenizers` library has a Rust-backed implementation that finishes in under a second on our corpus. The output is a single JSON file that every later stage loads with `Tokenizer.from_file(...)`.
+We don't implement BPE from scratch. The HuggingFace `tokenizers` library has a Rust-backed implementation that finishes in under a second on our dataset. The output is a single JSON file that every later stage loads with `Tokenizer.from_file(...)`.
 
 ## The 8K-token layout
 
@@ -136,23 +140,23 @@ def train_tokenizer(prose_path, output_path, vocab_size=8192):
     return tokenizer
 ```
 
-`iter_prose_texts` is a generator over `prose.jsonl` — yields one paragraph at a time, never loads the file. At 25MB this is precaution rather than necessity, but the next stage's prose corpus could be much larger.
+`iter_prose_texts` is a generator over `prose.jsonl` — yields one paragraph at a time, never loads the file. At 25MB this is precaution rather than necessity, but the next stage's prose dataset could be much larger.
 
-We don't include `sft.jsonl` or `dpo.jsonl` in tokenizer training. Those are smaller and would skew the merges toward Q&A formatting tokens (`Q`, `A`, `:`, `\n`). The pretraining corpus is large and stylistically uniform — exactly the right base for vocabulary discovery.
+We don't include `sft.jsonl` or `dpo.jsonl` in tokenizer training. Those are smaller and would skew the merges toward Q&A formatting tokens (`Q`, `A`, `:`, `\n`). The pretraining dataset is large and stylistically uniform — exactly the right base for vocabulary discovery.
 
 ## Five sanity checks that earn their place
 
 Five things print to stdout after training. Each one has a way it could go wrong.
 
-**Vocabulary size.** Should match what we requested. If BPE caps short, the corpus didn't have enough unique adjacent pairs to merit 8,192 merges — which means the corpus is too uniform and the model will struggle to learn variation.
+**Vocabulary size.** Should match what we requested. If BPE caps short, the dataset didn't have enough unique adjacent pairs to merit 8,192 merges — which means the dataset is too uniform and the model will struggle to learn variation.
 
 **Special token IDs.** `pad=0 bos=1 eos=2 unk=3` printed verbatim. Asserted via `assert_special_token_ids`.
 
-**Top 20 merge tokens.** The first 20 IDs after the reserved range (260–279), sorted by ID. On English-flavored text these should be common short patterns (`Ġt`, `he`, `Ġa`, `Ġthe`). If they're not, the corpus is weird and we want to know now.
+**Top 20 merge tokens.** The first 20 IDs after the reserved range (260–279), sorted by ID. On English-flavored text these should be common short patterns (`Ġt`, `he`, `Ġa`, `Ġthe`). If they're not, the dataset is weird and we want to know now.
 
 **Round-trip on 5 React sentences.** Encode, decode, assert decoded == original. Defends against the kind of silent failure we hit with the Whitespace decoder.
 
-**SFT token-length stats.** Encode 100 random SFT pairs, report mean and max. The mean answers "how compressed is our corpus" and the max answers "do we need to truncate at the 256-token context length." We expected mean 60–90 and max under 200.
+**SFT token-length stats.** Encode 100 random SFT pairs, report mean and max. The mean answers "how compressed is our dataset" and the max answers "do we need to truncate at the 256-token context length." We expected mean 60–90 and max under 200.
 
 ```
 SFT token-length stats (100 samples):
@@ -189,7 +193,7 @@ Then the encoding test:
 ['useCallback']                 # 1 token, id=841
 ```
 
-`useRef`, `useContext`, `component`, `render`, `props`, `state` — all single tokens. Every React identifier the corpus used frequently got compressed.
+`useRef`, `useContext`, `component`, `render`, `props`, `state` — all single tokens. Every React identifier the dataset used frequently got compressed.
 
 `React.memo` is the exception. The pre-tokenizer's regex splits on the `.`, so `React.memo` always becomes three tokens: `React`, `.`, `memo`. That's by design — we don't want BPE merging across punctuation, because the model needs to learn that `.` is a real separator (between identifiers, in JSX prop access, in version numbers).
 
@@ -225,7 +229,7 @@ python -c "from tokenizers import Tokenizer; \
   print('useState:', t.encode('useState').ids)"
 ```
 
-You should see `vocab: 8192` and a single integer for `useState`. If `useState` encodes to two integers, something went wrong with the corpus.
+You should see `vocab: 8192` and a single integer for `useState`. If `useState` encodes to two integers, something went wrong with the dataset.
 
 The output is `checkpoints/tokenizer.json`, ~550KB. Stage 2 (pretraining) loads this file as its first action.
 
