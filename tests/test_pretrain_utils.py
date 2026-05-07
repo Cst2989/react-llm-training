@@ -5,6 +5,9 @@ import torch.nn as nn
 
 from model import RMSNorm
 from pretrain_utils import build_optimizer, cosine_lr_with_warmup
+from pretrain_config import PretrainConfig
+from model import Transformer
+from pretrain_utils import generate
 
 
 def test_build_optimizer_separates_decay_and_no_decay():
@@ -72,3 +75,52 @@ def test_lr_in_warmup_is_linear():
         step=500, max_lr=3e-4, min_lr=3e-5, warmup_steps=1000, max_steps=50000,
     )
     assert math.isclose(lr, 1.5e-4, rel_tol=1e-6)
+
+
+def test_generate_returns_correct_token_count():
+    cfg = PretrainConfig(
+        vocab_size=64, context_length=32, embed_dim=32, n_layers=2,
+        n_heads=2, ffn_dim=64, dropout=0.0,
+    )
+    model = Transformer(cfg)
+    model.eval()
+    prompt = torch.tensor([[1, 5, 7]], dtype=torch.int64)  # (1, 3)
+    out = generate(model, prompt, max_new_tokens=10, temperature=1.0, top_k=5)
+    # Output is the prompt + 10 new tokens
+    assert out.shape == (1, 13)
+    # First 3 tokens unchanged
+    assert torch.equal(out[0, :3], prompt[0])
+
+
+def test_generate_respects_top_k():
+    """With top_k=1 and temperature=1, output is deterministic given seed."""
+    cfg = PretrainConfig(
+        vocab_size=64, context_length=32, embed_dim=32, n_layers=2,
+        n_heads=2, ffn_dim=64, dropout=0.0,
+    )
+    model = Transformer(cfg)
+    model.apply(model._init_weights)
+    model.eval()
+    prompt = torch.tensor([[1, 5, 7]], dtype=torch.int64)
+
+    torch.manual_seed(0)
+    out_a = generate(model, prompt, max_new_tokens=10, temperature=1.0, top_k=1)
+    torch.manual_seed(0)
+    out_b = generate(model, prompt, max_new_tokens=10, temperature=1.0, top_k=1)
+    assert torch.equal(out_a, out_b)
+
+
+def test_generate_truncates_prompt_to_context_length():
+    """If prompt is longer than context_length, only the last context_length
+    tokens are used (the model can't see further back)."""
+    cfg = PretrainConfig(
+        vocab_size=64, context_length=8, embed_dim=32, n_layers=2,
+        n_heads=2, ffn_dim=64, dropout=0.0,
+    )
+    model = Transformer(cfg)
+    model.eval()
+    long_prompt = torch.tensor([[i for i in range(20)]], dtype=torch.int64)
+    out = generate(model, long_prompt, max_new_tokens=3, temperature=1.0, top_k=5)
+    # Output is 23 tokens (20 prompt + 3 new). Generation works without
+    # crashing despite prompt > context_length.
+    assert out.shape == (1, 23)

@@ -70,3 +70,41 @@ def cosine_lr_with_warmup(
     progress = (step - warmup_steps) / (max_steps - warmup_steps)
     cos_factor = 0.5 * (1.0 + math.cos(math.pi * progress))
     return min_lr + (max_lr - min_lr) * cos_factor
+
+
+@torch.no_grad()
+def generate(
+    model,
+    prompt: torch.Tensor,
+    max_new_tokens: int,
+    temperature: float = 0.8,
+    top_k: int = 40,
+) -> torch.Tensor:
+    """Autoregressive generation with temperature + top-k sampling.
+
+    prompt: (batch, prompt_len) int64
+    Returns: (batch, prompt_len + max_new_tokens) int64
+
+    If the running sequence exceeds context_length, only the last
+    context_length tokens are fed to the model on each step.
+    """
+    model.eval()
+    out = prompt.clone()
+    context_len = model.cfg.context_length
+
+    for _ in range(max_new_tokens):
+        x = out[:, -context_len:]
+        logits = model(x)
+        # Last position's distribution
+        logits = logits[:, -1, :] / max(temperature, 1e-8)
+
+        # Top-k filtering
+        if top_k > 0:
+            v, _ = torch.topk(logits, k=min(top_k, logits.size(-1)))
+            logits[logits < v[:, [-1]]] = float("-inf")
+
+        probs = torch.softmax(logits, dim=-1)
+        next_tok = torch.multinomial(probs, num_samples=1)
+        out = torch.cat([out, next_tok], dim=1)
+
+    return out
