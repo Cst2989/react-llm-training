@@ -5,6 +5,7 @@ __pycache__/
 venv/
 .env
 data/*.jsonl
+data/*.pt
 checkpoints/*.pt
 checkpoints/*.json
 .DS_Store
