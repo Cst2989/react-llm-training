@@ -1,6 +1,7 @@
 import torch
 
 from model import RMSNorm
+from model import precompute_rope_cache, apply_rope
 
 
 def test_rmsnorm_preserves_shape():
@@ -33,3 +34,36 @@ def test_rmsnorm_scale_is_applied():
 def test_rmsnorm_weight_initialized_to_ones():
     norm = RMSNorm(dim=64)
     assert torch.all(norm.weight == 1.0)
+
+
+def test_precompute_rope_cache_shape():
+    cos, sin = precompute_rope_cache(head_dim=32, max_seq_len=256, base=10000.0)
+    # head_dim/2 because each pair of dims shares one rotation angle
+    assert cos.shape == (256, 16)
+    assert sin.shape == (256, 16)
+
+
+def test_apply_rope_preserves_shape():
+    cos, sin = precompute_rope_cache(head_dim=32, max_seq_len=128, base=10000.0)
+    # x: (batch, n_heads, seq_len, head_dim)
+    x = torch.randn(2, 4, 64, 32)
+    rotated = apply_rope(x, cos[:64], sin[:64])
+    assert rotated.shape == x.shape
+
+
+def test_apply_rope_position_zero_is_identity():
+    """RoPE at position 0 means rotation by 0 radians — no change."""
+    cos, sin = precompute_rope_cache(head_dim=32, max_seq_len=128, base=10000.0)
+    x = torch.randn(2, 4, 1, 32)  # only position 0
+    rotated = apply_rope(x, cos[:1], sin[:1])
+    assert torch.allclose(rotated, x, atol=1e-6)
+
+
+def test_apply_rope_preserves_norm():
+    """Rotation preserves vector length. Norm before == norm after."""
+    cos, sin = precompute_rope_cache(head_dim=32, max_seq_len=128, base=10000.0)
+    x = torch.randn(2, 4, 64, 32)
+    rotated = apply_rope(x, cos[:64], sin[:64])
+    norm_before = x.pow(2).sum(dim=-1)
+    norm_after = rotated.pow(2).sum(dim=-1)
+    assert torch.allclose(norm_before, norm_after, atol=1e-5)
