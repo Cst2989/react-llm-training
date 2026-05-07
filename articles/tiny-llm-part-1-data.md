@@ -14,7 +14,7 @@ The first decision isn't the model architecture or the training loop, it's the d
 
 The obvious answer is "scrape Stack Overflow and the React docs." That answer is wrong (and maybe ilegal I dont know I'm not Mark Zuckerberg). 
 
-We need React data, and what better way to get it than using Claude itself. This is part 1 of a 5-part series. In this part, we build a Python script that calls the Claude API to generate a ~50MB dataset to train our model on, for around $90 in API costs.
+We need React data, and what better way to get it than using Claude itself. This is part 1 of a 5-part series. In this part, we build a Python script that calls the Claude API to generate a ~30MB dataset to train our model on, for around $90 in API costs.
 
 This script will have multiple parts:
 
@@ -191,7 +191,9 @@ def validate_paragraph(text: str) -> tuple[bool, str]:
     return True, ""
 ```
 
-If a record fails any filter, it's logged with the reason and we ask the API for another. 
+If a record fails any filter, it's logged with the reason and we ask the API for another.
+
+In our full run, the filters caught 0 prose records out of 100K, 644 SFT pairs out of 8K (about 8%), and 5 DPO triples out of 2.5K. Prose at zero means the system prompt did the whole job — the filter never had to fire. SFT is where the 8% rejection rate is real: the answer constraints are tighter than for prose, and the model sometimes slips into hedging language or emits a code block despite the rule against it.
 
 The final dataset has only records that passed all three.
 
@@ -367,12 +369,12 @@ The script is resumable. If it crashes — rate limit, network blip, your laptop
 When it finishes:
 
 ```
-data/prose.jsonl   ~40MB, 100K paragraphs
-data/sft.jsonl     ~5MB,  8K Q&A pairs
-data/dpo.jsonl     ~2MB,  2.5K triples
+data/prose.jsonl   ~25MB, 100K paragraphs
+data/sft.jsonl      ~3MB, 8K Q&A pairs
+data/dpo.jsonl      ~2MB, 2.5K triples
 ```
 
-~50MB total. That's the training data for the rest of the series.
+~30MB total. That's the training data for the rest of the series.
 
 ---
 

@@ -68,9 +68,9 @@ This generates the design's full target counts: 100K paragraphs, 8K SFT pairs, 2
 ## What you get when it's done
 
 ```
-data/prose.jsonl   ~40MB, 100K paragraphs    → Stage 1 (tokenizer) reads this
-data/sft.jsonl     ~5MB,  8K Q&A pairs       → Stage 3 (SFT) reads this
-data/dpo.jsonl     ~2MB,  2.5K triples       → Stage 4 (DPO) reads this
+data/prose.jsonl   ~25MB, 100K paragraphs    → Stage 1 (tokenizer) reads this
+data/sft.jsonl      ~3MB, 8K Q&A pairs       → Stage 3 (SFT) reads this
+data/dpo.jsonl      ~2MB, 2.5K triples       → Stage 4 (DPO) reads this
 ```
 
 Each file is shuffled at the end (with seeds 42 / 43 / 44) so topic clustering doesn't bias training.
