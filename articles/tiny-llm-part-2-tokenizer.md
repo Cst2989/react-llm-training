@@ -18,7 +18,9 @@ Multiply that across the entire dataset and 30% of our 256-token context length 
 
 Then what we do is run 5 minutes of BPE training on our own data.
 
-BPE — Byte Pair Encoding — is the algorithm. It walks our dataset, finds the most frequent adjacent character pair, merges them into a new token, and repeats until it hits the target vocab size. Frequency decides the merges; we don't tell it which patterns matter.
+BPE — Byte Pair Encoding — is the algorithm. It walks our dataset, finds the most frequent adjacent character pair, merges them into a new token, and repeats until it hits the target vocab size. 
+
+Frequency decides the merges; we don't tell it which patterns matter.
 
 This is part 2 of a 5-part series. We use HuggingFace's `tokenizers` library to turn `prose.jsonl` into a single ~550KB `tokenizer.json` file that every later stage loads with one line.
 
@@ -38,9 +40,11 @@ What we're building:
 
 Pretrained tokenizers come with their merges already locked. GPT-2's vocabulary was built from internet text, so it knows that "the" is one token, "ing" is one token, "https" is one token. It does not know `useState` is one token, because in GPT-2's training dataset that string was rare enough to never merit a merge.
 
-When we encode `useState` with GPT-2, we get `use` + `State`. Two tokens. Same for `useEffect`, `useMemo`, `useCallback`, `useRef`, `useContext`. Six React hooks, twelve tokens, all to express things our dataset uses constantly.
+When we encode `useState` with GPT-2, we get `use` + `State`. Two tokens. Same for `useEffect`, `useMemo`, `useCallback`, `useRef`, `useContext`.
 
-We have an 8,192-token vocabulary and a 256-token context window. Every duplicate concept that gets multi-tokened is capacity we can't spend on grammar. The whole point of training our own tokenizer is to recover that capacity.
+We have an 8,192-token vocabulary and a 256-token context window. Every duplicate concept that gets multi-tokened is capacity we can't spend on grammar. 
+
+The whole point of training our own tokenizer is to recover that capacity.
 
 ```python
 # with GPT-2's tokenizer
@@ -50,7 +54,7 @@ tokens = ["use", "State", "(", "0", ")"]                      # 5 tokens
 tokens = ["useState", "(", "0", ")"]                          # 4 tokens
 ```
 
-A typical Q&A pair runs about 130 tokens through GPT-2's tokenizer. Through ours it runs 68. That difference is the only reason we're doing this.
+A typical Q&A pair runs about 130 tokens through GPT-2's tokenizer. Through ours it runs 68.
 
 ## What BPE finds in our dataset
 
@@ -66,9 +70,11 @@ Walked through on a tiny input, the algorithm looks like this:
 # step 3: repeat until vocab_size hit
 ```
 
-The merges that win are the ones that appear most often. On general English text those are `the`, `ing`, `tion`. On our React dataset they're `Ġuse`, `Ġcomp`, `useState`, `useEffect`. That's the whole reason we train our own — same algorithm, different dataset, different merges.
+The merges that win are the ones that appear most often. On general English text those are `the`, `ing`, `tion`. On our React dataset they're `Ġuse`, `Ġcomp`, `useState`, `useEffect`. 
 
-We don't implement BPE from scratch. The HuggingFace `tokenizers` library has a Rust-backed implementation that finishes in under a second on our dataset. The output is a single JSON file that every later stage loads with `Tokenizer.from_file(...)`.
+We don't implement BPE from scratch. The HuggingFace `tokenizers` library has a Rust-backed implementation that finishes in under a second on our dataset. 
+
+The output is a single JSON file that every later stage loads with `Tokenizer.from_file(...)`.
 
 ## The 8K-token layout
 
@@ -80,7 +86,15 @@ ID 4–259    256 byte tokens      every UTF-8 byte gets one
 ID 260+     7,932 BPE merges     filled by training
 ```
 
-The four special tokens are non-negotiable. `<pad>` has to be ID 0 because Stage 2's pretraining loop uses `tokens != 0` to find non-pad positions. `<bos>` at 1 marks the start of every sequence; `<eos>` at 2 marks the end so the model learns when to stop. `<unk>` at 3 is a safety net that should never actually fire.
+The four special tokens are non-negotiable.
+
+**`<pad>`** is the padding token, locked at ID 0. Training happens in batches, and every sequence in a batch has to be the same length so it can sit in a single tensor. Real text varies in length, so we pad the shorter sequences with this token to bring them up to a fixed size. ID 0 specifically because empty tensors initialize to zero — `torch.zeros(...)` gives an already-padded sequence for free, and the attention mask Stage 2 uses to ignore pad positions is just `tokens != 0`.
+
+**`<bos>`** marks the beginning of every sequence (ID 1). The model needs something to condition on for its first prediction; without a starting token, "what comes next" has no input. Every training sequence starts with bos, every inference call starts with bos. The model learns "what comes after bos" as the start of the distribution — without that consistent starting point, the first token would be guesswork.
+
+**`<eos>`** marks the end (ID 2). During training, the model sees `<eos>` at the end of every sequence — it learns "this is what stopping looks like." During inference, generation runs until the model produces `<eos>` itself. Without it, a generated answer would never naturally end; we'd have to truncate at a hardcoded length and hope the model didn't cut off mid-sentence.
+
+**`<unk>`** is the safety net (ID 3). With our byte-level fallback (next section), every UTF-8 byte is encodable, so unk should never actually fire. We reserve the slot anyway because the BPE constructor takes it as a parameter, and because the vocabulary layout needs to stay stable across runs.
 
 A regression in this ordering would silently break Stage 2. So we have an explicit assertion that runs after training:
 
