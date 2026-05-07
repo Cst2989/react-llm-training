@@ -255,3 +255,58 @@ def test_token_stats_for_sft_deterministic_with_seed(tmp_path):
     s1 = token_stats_for_sft(tok, str(sft_path), sample_size=5, seed=42)
     s2 = token_stats_for_sft(tok, str(sft_path), sample_size=5, seed=42)
     assert s1 == s2
+
+
+from tok_utils import train_tokenizer
+
+
+def test_train_tokenizer_produces_correct_vocab_size(tmp_path):
+    """End-to-end: write tiny prose, train, verify vocab size."""
+    prose_path = tmp_path / "prose.jsonl"
+    sentences = [
+        "useState is a React hook that returns a value and a setter.",
+        "useEffect runs after the component renders to the screen.",
+        "useMemo memoizes a computed value between renders for speed.",
+        "useCallback returns a stable function reference across renders.",
+        "useRef stores a mutable value that persists across renders.",
+        "useContext reads a value from the nearest matching provider.",
+        "useReducer manages complex state with a reducer function.",
+        "Components render JSX that describes the user interface tree.",
+        "Props flow from parent components down to their child components.",
+        "Keys help React identify which list items have changed or moved.",
+    ]
+    with open(prose_path, "w") as f:
+        for _ in range(20):
+            for s in sentences:
+                f.write(json.dumps({"text": s}) + "\n")
+
+    out_path = tmp_path / "tokenizer.json"
+    tok = train_tokenizer(
+        prose_path=str(prose_path),
+        output_path=str(out_path),
+        vocab_size=400,  # small so training finishes fast in tests
+    )
+
+    assert tok.get_vocab_size() == 400
+    assert out_path.exists()
+    # Verify saved file loads back to an equivalent tokenizer
+    from tokenizers import Tokenizer
+    loaded = Tokenizer.from_file(str(out_path))
+    assert loaded.get_vocab_size() == 400
+
+
+def test_train_tokenizer_locks_special_token_ids(tmp_path):
+    prose_path = tmp_path / "prose.jsonl"
+    with open(prose_path, "w") as f:
+        for _ in range(20):
+            f.write(json.dumps({"text": "useState is a hook"}) + "\n")
+
+    out_path = tmp_path / "tokenizer.json"
+    tok = train_tokenizer(
+        prose_path=str(prose_path),
+        output_path=str(out_path),
+        vocab_size=400,
+    )
+
+    # The trained tokenizer must have the locked IDs
+    assert_special_token_ids(tok)

@@ -2,6 +2,7 @@
 factories, and sanity-check helpers."""
 import json
 import random
+from pathlib import Path
 from typing import Iterator
 
 from tokenizers import Tokenizer
@@ -151,3 +152,21 @@ def token_stats_for_sft(
         "min": counts[0] if counts else 0,
         "p95": counts[max(0, int(n * 0.95) - 1)] if counts else 0,
     }
+
+
+def train_tokenizer(
+    prose_path: str,
+    output_path: str,
+    vocab_size: int = 8192,
+) -> Tokenizer:
+    """Build, train, and save a BPE tokenizer per DESIGN_1.
+
+    Returns the trained tokenizer (also saved to output_path).
+    """
+    tokenizer = build_tokenizer()
+    trainer = build_trainer(vocab_size=vocab_size, special_tokens=SPECIAL_TOKENS)
+    tokenizer.train_from_iterator(iter_prose_texts(prose_path), trainer=trainer)
+
+    Path(output_path).parent.mkdir(parents=True, exist_ok=True)
+    tokenizer.save(output_path)
+    return tokenizer
