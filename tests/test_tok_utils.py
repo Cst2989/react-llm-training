@@ -152,3 +152,44 @@ def test_round_trip_check_reports_mismatch():
     # ASCII first sample passes
     assert results[0][1] is True, results
     # Don't assert on the second — depends on normalizer behavior with accents.
+
+
+from tok_utils import first_merged_tokens
+
+
+def test_first_merged_tokens_skips_specials_and_bytes():
+    tok = build_tokenizer()
+    trainer = build_trainer(vocab_size=400, special_tokens=SPECIAL_TOKENS)
+    tok.train_from_iterator(
+        ["useState " * 50, "useEffect " * 50, "useMemo " * 50],
+        trainer=trainer,
+    )
+
+    top = first_merged_tokens(tok, n=10)
+    assert len(top) == 10
+    # Must not include any of the 4 special tokens
+    for token, token_id in top:
+        assert token not in SPECIAL_TOKENS
+        # Must be past the special-token + byte-alphabet range
+        assert token_id >= 260
+
+
+def test_first_merged_tokens_finds_react_terms_in_react_corpus():
+    """On a React corpus, terms like 'use' should be in the first few merges."""
+    tok = build_tokenizer()
+    trainer = build_trainer(vocab_size=400, special_tokens=SPECIAL_TOKENS)
+    tok.train_from_iterator(
+        [
+            "useState is a React hook.",
+            "useEffect runs after the render.",
+            "useMemo stores a value between renders.",
+            "useCallback stores a function.",
+            "React components render output.",
+        ] * 20,
+        trainer=trainer,
+    )
+
+    top_tokens = [t for t, _ in first_merged_tokens(tok, n=20)]
+    # 'use' is shared across useState/useEffect/useMemo/useCallback — it
+    # should appear early as a merge.
+    assert any("use" in t for t in top_tokens), top_tokens

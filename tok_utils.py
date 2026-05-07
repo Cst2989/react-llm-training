@@ -94,3 +94,20 @@ def round_trip_check(
         decoded = tokenizer.decode(ids)
         results.append((text, decoded == text, decoded))
     return results
+
+
+def first_merged_tokens(
+    tokenizer: Tokenizer, n: int = 20
+) -> list[tuple[str, int]]:
+    """Return the first n merge tokens by ID, skipping specials and byte alphabet.
+
+    BPE assigns IDs in merge order, and merge order is roughly frequency order
+    on the training corpus. The first 260 IDs are reserved (4 special tokens +
+    256 ByteLevel base-alphabet chars from initial_alphabet). The first n IDs
+    after that are the most-frequently-merged sub-words from the corpus.
+    """
+    vocab = tokenizer.get_vocab()  # dict[str, int]
+    # Sort by ID, skip the first 260 (specials + byte alphabet)
+    by_id = sorted(vocab.items(), key=lambda kv: kv[1])
+    merged = [(tok, tid) for tok, tid in by_id if tid >= 260]
+    return merged[:n]
