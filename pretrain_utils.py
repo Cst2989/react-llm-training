@@ -13,6 +13,7 @@ from pathlib import Path
 import torch
 import torch.nn as nn
 
+from data_utils import get_batch
 from model import RMSNorm
 
 
@@ -150,3 +151,56 @@ def load_checkpoint(
     model.load_state_dict(ckpt["model_state_dict"])
     optimizer.load_state_dict(ckpt["optimizer_state_dict"])
     return ckpt["step"], ckpt["best_val_loss"]
+
+
+def do_train_step(
+    model,
+    optimizer,
+    cfg,
+    tokens: torch.Tensor,
+    device: str,
+    batches_override=None,
+) -> tuple[float, float]:
+    """One optimizer step with gradient accumulation and clipping.
+
+    Returns (loss_value, grad_norm). The loss is the average across the
+    accumulated micro-batches.
+
+    `batches_override`: for tests, a pre-fetched (x, y) tuple to use
+    instead of sampling. When set, grad_accum_steps is forced to 1.
+    """
+    model.train()
+    optimizer.zero_grad()
+    accum_loss = 0.0
+    n_accum = 1 if batches_override is not None else cfg.grad_accum_steps
+
+    for _ in range(n_accum):
+        if batches_override is not None:
+            x, y = batches_override
+        else:
+            x, y = get_batch(tokens, cfg.batch_size, cfg.context_length, device)
+        logits = model(x)
+        loss = torch.nn.functional.cross_entropy(
+            logits.view(-1, cfg.vocab_size), y.view(-1),
+        )
+        accum_loss += loss.item()
+        (loss / n_accum).backward()
+
+    grad_norm = torch.nn.utils.clip_grad_norm_(model.parameters(), cfg.grad_clip)
+    optimizer.step()
+    return accum_loss / n_accum, grad_norm.item()
+
+
+@torch.no_grad()
+def evaluate(model, val_tokens: torch.Tensor, cfg, device: str) -> float:
+    """Run cfg.eval_iters validation batches; return mean cross-entropy."""
+    model.eval()
+    losses: list[float] = []
+    for _ in range(cfg.eval_iters):
+        x, y = get_batch(val_tokens, cfg.batch_size, cfg.context_length, device)
+        logits = model(x)
+        loss = torch.nn.functional.cross_entropy(
+            logits.view(-1, cfg.vocab_size), y.view(-1),
+        )
+        losses.append(loss.item())
+    return float(sum(losses) / len(losses))

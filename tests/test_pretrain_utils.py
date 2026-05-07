@@ -10,6 +10,8 @@ from pretrain_config import PretrainConfig
 from model import Transformer
 from pretrain_utils import generate
 from pretrain_utils import save_checkpoint, load_checkpoint
+from data_utils import get_batch
+from pretrain_utils import do_train_step, evaluate
 
 
 def test_build_optimizer_separates_decay_and_no_decay():
@@ -163,3 +165,61 @@ def test_save_and_load_checkpoint_round_trip(tmp_path):
     # Weights should match
     for p1, p2 in zip(model.parameters(), model2.parameters()):
         assert torch.equal(p1, p2)
+
+
+def test_do_train_step_decreases_loss_on_overfit():
+    """One step on a tiny corpus, then check that a second forward pass
+    shows lower loss on the same batch (i.e., the optimizer actually
+    moved the weights in the right direction)."""
+    torch.manual_seed(0)
+    cfg = PretrainConfig(
+        vocab_size=64, context_length=16, embed_dim=32, n_layers=2,
+        n_heads=2, ffn_dim=64, dropout=0.0,
+        batch_size=4, grad_accum_steps=1, grad_clip=1.0,
+    )
+    model = Transformer(cfg)
+    model.apply(model._init_weights)
+    optimizer = build_optimizer(
+        model, learning_rate=1e-3, weight_decay=0.0, betas=(0.9, 0.95),
+    )
+
+    tokens = torch.randint(0, 64, (10000,), dtype=torch.int64)
+
+    # Get a fixed batch and compute initial loss
+    torch.manual_seed(1)
+    x, y = get_batch(tokens, batch_size=4, context_length=16, device="cpu")
+    initial_logits = model(x)
+    initial_loss = nn.functional.cross_entropy(
+        initial_logits.view(-1, 64), y.view(-1),
+    )
+
+    # Run several optimizer steps on the SAME batch to overfit
+    for _ in range(20):
+        do_train_step(
+            model=model, optimizer=optimizer, cfg=cfg, tokens=tokens,
+            device="cpu", batches_override=(x, y),
+        )
+
+    final_logits = model(x)
+    final_loss = nn.functional.cross_entropy(
+        final_logits.view(-1, 64), y.view(-1),
+    )
+    assert final_loss.item() < initial_loss.item() - 0.5, (
+        f"loss did not drop: {initial_loss.item()} -> {final_loss.item()}"
+    )
+
+
+def test_evaluate_returns_mean_loss():
+    cfg = PretrainConfig(
+        vocab_size=64, context_length=16, embed_dim=32, n_layers=2,
+        n_heads=2, ffn_dim=64, dropout=0.0,
+        eval_iters=3,
+    )
+    model = Transformer(cfg)
+    model.apply(model._init_weights)
+    val_tokens = torch.randint(0, 64, (1000,), dtype=torch.int64)
+
+    val_loss = evaluate(model, val_tokens, cfg, device="cpu")
+    # Random init on random tokens: loss is around log(vocab_size) = 4.16
+    assert 3.0 < val_loss < 6.0
+    assert isinstance(val_loss, float)
