@@ -6,6 +6,8 @@ but not the pretraining loop.
 """
 from __future__ import annotations
 
+import math
+
 import torch
 import torch.nn as nn
 
@@ -46,3 +48,25 @@ def build_optimizer(
         lr=learning_rate,
         betas=betas,
     )
+
+
+def cosine_lr_with_warmup(
+    step: int,
+    max_lr: float,
+    min_lr: float,
+    warmup_steps: int,
+    max_steps: int,
+) -> float:
+    """Linear warmup then cosine decay.
+
+    - step in [0, warmup_steps]: lr = max_lr * step / warmup_steps
+    - step in (warmup_steps, max_steps]: cosine from max_lr down to min_lr
+    - step > max_steps: clamped to min_lr
+    """
+    if step < warmup_steps:
+        return max_lr * step / warmup_steps
+    if step >= max_steps:
+        return min_lr
+    progress = (step - warmup_steps) / (max_steps - warmup_steps)
+    cos_factor = 0.5 * (1.0 + math.cos(math.pi * progress))
+    return min_lr + (max_lr - min_lr) * cos_factor
