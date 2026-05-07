@@ -1,4 +1,5 @@
 import torch
+import torch.nn as nn
 
 from model import RMSNorm
 from model import precompute_rope_cache, apply_rope
@@ -111,3 +112,30 @@ def test_attention_rejects_seq_longer_than_max():
     import pytest as _pytest
     with _pytest.raises((IndexError, RuntimeError, AssertionError)):
         attn(x)
+
+
+from model import SwiGLU
+
+
+def test_swiglu_preserves_shape():
+    ffn = SwiGLU(embed_dim=64, ffn_dim=256)
+    x = torch.randn(2, 32, 64)
+    y = ffn(x)
+    assert y.shape == x.shape
+
+
+def test_swiglu_has_no_biases():
+    ffn = SwiGLU(embed_dim=64, ffn_dim=256)
+    for name, module in ffn.named_modules():
+        if isinstance(module, nn.Linear):
+            assert module.bias is None, f"{name} has a bias; design says no biases"
+
+
+def test_swiglu_gate_zero_produces_zero():
+    """If gate_proj(x) is 0, silu(0) = 0, so silu(gate)*up = 0, so output = 0."""
+    ffn = SwiGLU(embed_dim=64, ffn_dim=256)
+    with torch.no_grad():
+        ffn.gate_proj.weight.zero_()
+    x = torch.randn(2, 32, 64)
+    y = ffn(x)
+    assert torch.allclose(y, torch.zeros_like(y), atol=1e-6)

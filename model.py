@@ -137,3 +137,22 @@ class Attention(nn.Module):
         # Merge heads back: (B, n_heads, T, head_dim) -> (B, T, embed_dim)
         out = out.transpose(1, 2).contiguous().view(B, T, C)
         return self.o_proj(out)
+
+
+class SwiGLU(nn.Module):
+    """SwiGLU feed-forward network (gated).
+
+    Output: down_proj(silu(gate_proj(x)) * up_proj(x))
+
+    Three linear layers, no biases. Outperforms ReLU and GELU at small
+    scale; standard since Llama 1.
+    """
+
+    def __init__(self, embed_dim: int, ffn_dim: int):
+        super().__init__()
+        self.gate_proj = nn.Linear(embed_dim, ffn_dim, bias=False)
+        self.up_proj = nn.Linear(embed_dim, ffn_dim, bias=False)
+        self.down_proj = nn.Linear(ffn_dim, embed_dim, bias=False)
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        return self.down_proj(F.silu(self.gate_proj(x)) * self.up_proj(x))
