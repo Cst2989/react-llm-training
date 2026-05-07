@@ -70,7 +70,7 @@ Walked through on a tiny input, the algorithm looks like this:
 # step 3: repeat until vocab_size hit
 ```
 
-The merges that win are the ones that appear most often. On general English text those are `the`, `ing`, `tion`. On our React dataset they're `Ġuse`, `Ġcomp`, `useState`, `useEffect`. 
+The merges that win are the ones that appear most often. On general English text those are `the`, `ing`, `tion`. On our React dataset they're `Ġuse`, `Ġcomp`, `useState`, `useEffect` — where `Ġ` is the encoder's marker for a leading space. `Ġuse` is the same string as ` use`, distinct from `use` mid-word. (More on why bytes get mapped to weird unicode characters in the ByteLevel section below.)
 
 We don't implement BPE from scratch. The HuggingFace `tokenizers` library has a Rust-backed implementation that finishes in under a second on our dataset. 
 
@@ -88,11 +88,17 @@ ID 260+     7,932 BPE merges     filled by training
 
 The four special tokens are non-negotiable.
 
-**`<pad>`** is the padding token, locked at ID 0. Training happens in batches, and every sequence in a batch has to be the same length so it can sit in a single tensor. Real text varies in length, so we pad the shorter sequences with this token to bring them up to a fixed size. ID 0 specifically because empty tensors initialize to zero — `torch.zeros(...)` gives an already-padded sequence for free, and the attention mask Stage 2 uses to ignore pad positions is just `tokens != 0`.
+**`<pad>`** is the padding token, locked at ID 0. Training happens in batches, and every sequence in a batch has to be the same length so it can sit in a single tensor. Real text varies in length, so we pad the shorter sequences with this token to bring them up to a fixed size. 
 
-**`<bos>`** marks the beginning of every sequence (ID 1). The model needs something to condition on for its first prediction; without a starting token, "what comes next" has no input. Every training sequence starts with bos, every inference call starts with bos. The model learns "what comes after bos" as the start of the distribution — without that consistent starting point, the first token would be guesswork.
+ID 0 specifically because empty tensors initialize to zero — `torch.zeros(...)` gives an already-padded sequence for free, and the attention mask Stage 2 uses to ignore pad positions is just `tokens != 0`.
 
-**`<eos>`** marks the end (ID 2). During training, the model sees `<eos>` at the end of every sequence — it learns "this is what stopping looks like." During inference, generation runs until the model produces `<eos>` itself. Without it, a generated answer would never naturally end; we'd have to truncate at a hardcoded length and hope the model didn't cut off mid-sentence.
+**`<bos>`** marks the beginning of every sequence (ID 1). The model needs something to condition on for its first prediction; without a starting token, "what comes next" has no input. 
+
+Every training sequence starts with bos, every inference call starts with bos. The model learns "what comes after bos" as the start of the distribution — without that consistent starting point, the first token would be guesswork.
+
+**`<eos>`** marks the end (ID 2). During training, the model sees `<eos>` at the end of every sequence — it learns "this is what stopping looks like." 
+
+During inference, generation runs until the model produces `<eos>` itself. Without it, a generated answer would never naturally end; we'd have to truncate at a hardcoded length and hope the model didn't cut off mid-sentence.
 
 **`<unk>`** is the safety net (ID 3). With our byte-level fallback (next section), every UTF-8 byte is encodable, so unk should never actually fire. We reserve the slot anyway because the BPE constructor takes it as a parameter, and because the vocabulary layout needs to stay stable across runs.
 
