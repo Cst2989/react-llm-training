@@ -33,13 +33,15 @@ def parse_args() -> argparse.Namespace:
     return p.parse_args()
 
 
-def run_sanity_checks(tokenizer, sft_path: str, seed: int) -> None:
+def run_sanity_checks(tokenizer, sft_path: str, seed: int, expected_vocab_size: int) -> None:
     print("\n=== sanity checks ===\n")
 
     # 1. Vocabulary size
     actual_vocab = tokenizer.get_vocab_size()
     print(f"vocab_size: {actual_vocab}")
-    assert actual_vocab == 8192, f"expected 8192, got {actual_vocab}"
+    assert actual_vocab == expected_vocab_size, (
+        f"expected {expected_vocab_size}, got {actual_vocab}"
+    )
 
     # 2. Special token IDs locked
     assert_special_token_ids(tokenizer)
@@ -109,7 +111,7 @@ def main() -> None:
     print(f"saved tokenizer to {args.output_path} ({size_kb:.1f} KB)")
 
     if not args.skip_sanity_checks:
-        run_sanity_checks(tokenizer, args.sft_path, args.seed)
+        run_sanity_checks(tokenizer, args.sft_path, args.seed, args.vocab_size)
 
     print("\ndone.")
 
