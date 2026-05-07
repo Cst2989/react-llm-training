@@ -185,3 +185,37 @@ class TransformerBlock(nn.Module):
         x = x + self.resid_dropout(self.attn(self.norm1(x)))
         x = x + self.resid_dropout(self.ffn(self.norm2(x)))
         return x
+
+
+class Transformer(nn.Module):
+    """Decoder-only transformer with tied input/output embeddings.
+
+    Input: (batch, seq_len) integer token IDs.
+    Output: (batch, seq_len, vocab_size) logits over the vocabulary.
+    """
+
+    def __init__(self, cfg):
+        super().__init__()
+        self.cfg = cfg
+        self.embed = nn.Embedding(cfg.vocab_size, cfg.embed_dim)
+        self.blocks = nn.ModuleList([
+            TransformerBlock(
+                embed_dim=cfg.embed_dim,
+                n_heads=cfg.n_heads,
+                ffn_dim=cfg.ffn_dim,
+                max_seq_len=cfg.context_length,
+                dropout=cfg.dropout,
+            )
+            for _ in range(cfg.n_layers)
+        ])
+        self.final_norm = RMSNorm(cfg.embed_dim)
+        # Tied output head: the same parameter as the input embedding.
+        self.lm_head = nn.Linear(cfg.embed_dim, cfg.vocab_size, bias=False)
+        self.lm_head.weight = self.embed.weight
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        x = self.embed(x)
+        for block in self.blocks:
+            x = block(x)
+        x = self.final_norm(x)
+        return self.lm_head(x)

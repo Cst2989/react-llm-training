@@ -170,3 +170,51 @@ def test_transformer_block_residual():
     with torch.no_grad():
         y = block(x)
     assert torch.allclose(y, x, atol=1e-5)
+
+
+from model import Transformer
+
+from pretrain_config import PretrainConfig
+
+
+def test_transformer_output_shape_is_logits():
+    cfg = PretrainConfig(
+        vocab_size=64, context_length=32, embed_dim=32, n_layers=2,
+        n_heads=2, ffn_dim=64, dropout=0.0,
+    )
+    model = Transformer(cfg)
+    x = torch.randint(0, 64, (2, 16))
+    logits = model(x)
+    assert logits.shape == (2, 16, 64)
+
+
+def test_transformer_tied_embeddings():
+    """Input embedding and output head share the same parameter."""
+    cfg = PretrainConfig(
+        vocab_size=64, context_length=32, embed_dim=32, n_layers=2,
+        n_heads=2, ffn_dim=64, dropout=0.0,
+    )
+    model = Transformer(cfg)
+    # The lm_head.weight is the same Tensor object as embed.weight
+    assert model.lm_head.weight is model.embed.weight
+
+
+def test_transformer_param_count_is_about_10m_with_default_config():
+    """Sanity: full-config model is roughly 10M params per the README."""
+    cfg = PretrainConfig()
+    model = Transformer(cfg)
+    n_params = sum(p.numel() for p in model.parameters())
+    # Tied embeddings means the embedding+head shows up once, not twice.
+    # ~10M target with some headroom each side.
+    assert 8_000_000 < n_params < 14_000_000, f"got {n_params}"
+
+
+def test_transformer_no_biases():
+    cfg = PretrainConfig(
+        vocab_size=64, context_length=32, embed_dim=32, n_layers=2,
+        n_heads=2, ffn_dim=64, dropout=0.0,
+    )
+    model = Transformer(cfg)
+    for name, m in model.named_modules():
+        if isinstance(m, nn.Linear):
+            assert m.bias is None, f"{name} has a bias"
