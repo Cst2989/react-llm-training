@@ -1,6 +1,7 @@
 """Utilities for Stage 1 tokenizer training: prose streaming, tokenizer/trainer
 factories, and sanity-check helpers."""
 import json
+import random
 from typing import Iterator
 
 from tokenizers import Tokenizer
@@ -111,3 +112,42 @@ def first_merged_tokens(
     by_id = sorted(vocab.items(), key=lambda kv: kv[1])
     merged = [(tok, tid) for tok, tid in by_id if tid >= 260]
     return merged[:n]
+
+
+def token_stats_for_sft(
+    tokenizer: Tokenizer,
+    sft_path: str,
+    sample_size: int = 100,
+    seed: int = 42,
+) -> dict[str, int | float]:
+    """Sample SFT records, encode each as `prompt + response`, return stats.
+
+    Returns a dict with keys: sample_size, mean, max, min, p95.
+    Stage 3 will need to truncate any record whose token count exceeds the
+    context length (256), so max is the load-bearing number.
+    """
+    records = []
+    with open(sft_path, "r", encoding="utf-8") as f:
+        for line in f:
+            line = line.strip()
+            if line:
+                records.append(json.loads(line))
+
+    n = min(sample_size, len(records))
+    rng = random.Random(seed)
+    sampled = rng.sample(records, n)
+
+    counts = []
+    for rec in sampled:
+        full = rec["prompt"] + rec["response"]
+        ids = tokenizer.encode(full).ids
+        counts.append(len(ids))
+
+    counts.sort()
+    return {
+        "sample_size": n,
+        "mean": sum(counts) / n if n else 0,
+        "max": counts[-1] if counts else 0,
+        "min": counts[0] if counts else 0,
+        "p95": counts[max(0, int(n * 0.95) - 1)] if counts else 0,
+    }

@@ -193,3 +193,65 @@ def test_first_merged_tokens_finds_react_terms_in_react_corpus():
     # 'use' is shared across useState/useEffect/useMemo/useCallback — it
     # should appear early as a merge.
     assert any("use" in t for t in top_tokens), top_tokens
+
+
+from tok_utils import token_stats_for_sft
+
+
+def test_token_stats_for_sft_basic(tmp_path):
+    """Build a tiny tokenizer, write 5 SFT records, sample 3, get stats."""
+    tok = build_tokenizer()
+    trainer = build_trainer(vocab_size=400, special_tokens=SPECIAL_TOKENS)
+    tok.train_from_iterator(
+        ["useState is a hook"] * 30,
+        trainer=trainer,
+    )
+
+    sft_path = tmp_path / "sft.jsonl"
+    with open(sft_path, "w") as f:
+        for i in range(5):
+            f.write(json.dumps({
+                "prompt": f"Q: question {i}?\nA:",
+                "response": f" answer {i}",
+            }) + "\n")
+
+    stats = token_stats_for_sft(tok, str(sft_path), sample_size=3, seed=42)
+    assert stats["sample_size"] == 3
+    assert stats["mean"] > 0
+    assert stats["max"] >= stats["mean"]
+    assert stats["min"] <= stats["mean"]
+
+
+def test_token_stats_for_sft_caps_at_population_size(tmp_path):
+    tok = build_tokenizer()
+    trainer = build_trainer(vocab_size=400, special_tokens=SPECIAL_TOKENS)
+    tok.train_from_iterator(["useState"] * 30, trainer=trainer)
+
+    sft_path = tmp_path / "sft.jsonl"
+    with open(sft_path, "w") as f:
+        for i in range(3):
+            f.write(json.dumps({
+                "prompt": f"Q: q{i}?\nA:",
+                "response": f" a{i}",
+            }) + "\n")
+
+    stats = token_stats_for_sft(tok, str(sft_path), sample_size=100, seed=42)
+    assert stats["sample_size"] == 3  # capped at file size
+
+
+def test_token_stats_for_sft_deterministic_with_seed(tmp_path):
+    tok = build_tokenizer()
+    trainer = build_trainer(vocab_size=400, special_tokens=SPECIAL_TOKENS)
+    tok.train_from_iterator(["useState"] * 30, trainer=trainer)
+
+    sft_path = tmp_path / "sft.jsonl"
+    with open(sft_path, "w") as f:
+        for i in range(20):
+            f.write(json.dumps({
+                "prompt": f"Q: q{i}?\nA:",
+                "response": f" a{i}",
+            }) + "\n")
+
+    s1 = token_stats_for_sft(tok, str(sft_path), sample_size=5, seed=42)
+    s2 = token_stats_for_sft(tok, str(sft_path), sample_size=5, seed=42)
+    assert s1 == s2
