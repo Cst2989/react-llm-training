@@ -294,7 +294,29 @@ Fix: add the subject (`we`, `the script`, `it`), use natural connectives (`then`
 
 This is a separate anti-pattern from triple-parallel sentences (anti-pattern A). Both are mechanical, but triple-parallel is about the same sentence shape repeating; this is about a single sentence being too compressed to sound human.
 
-### M. Headers without arguments
+### M. Negate-then-affirm rhetorical structures
+
+The pattern "No X, no Y — just Z" (or "Not X, not Y — Z" / "It's not just X, it's Y" / "Forget X, here's Y") is AI/marketing cliché. It defines something by enumerating what it isn't, which sounds rhythmic but signals formulaic prose. The reader has seen this exact cadence on every landing page in the last decade.
+
+| Don't | Do |
+|---|---|
+| "No model weights, no neural network — just a config block, a vocabulary table, and a list of merge rules." | "tokenizer.json is the entire tokenizer serialized as JSON: a config block, a vocabulary table, and a list of merge rules." |
+| "No learned weights, no matrix multiplications — just a vocabulary and a set of merge rules." | "That's the whole tokenizer: a lookup table and a list of merges." |
+| "It's not just a tokenizer, it's a deterministic encoding pipeline." | "The tokenizer is deterministic — same input always produces the same IDs." |
+| "Not a model, not a network — a lookup table." | "Underneath, it's a lookup table." |
+
+**Why it's bad:** the structure shows up in copywriting and AI-generated content because the cadence sounds confident. But it's pattern-matching, not thinking — readers who've seen it a hundred times learn to mistrust the writer.
+
+**The exception:** real contrast doing real work is fine, as long as the contrast is actually meaningful and the prose isn't bouncing on the negate-negate-affirm rhythm.
+
+| Acceptable | Why |
+|---|---|
+| "This file looks like a model checkpoint but isn't — the 550KB is just data tables." | Real contrast: addresses an expectation the reader might have. Single negation, not a stacked rhythm. |
+| "The cache is doing the work, not the system prompt." | Two contrasting clauses, not a chant. |
+
+When in doubt, lead with what the thing IS, in plain declarative prose. Cut the negations.
+
+### N. Headers without arguments
 
 | Don't | Do |
 |---|---|
@@ -372,8 +394,9 @@ Before reading the full draft, scan for the anti-patterns:
 7. **Repeated content.** Each fact, number, and key phrase appears once in the article. If you already said "a crash loses one batch, not the run", don't say it again in a later section.
 8. **Crammed warnings.** Any warning or "if X then Y" condition tacked onto the end of a happy-path paragraph — break it out into its own paragraph for visual emphasis.
 9. **Telegraphic verb chains.** Any sentence that reads like a function docstring (`Read prose, build trainer, train, save.`) — rewrite as natural prose with subjects, connectives, and articles.
-10. **The closing line.** Is it short? Does it call back to the opener? Does it resolve the tension?
-11. **Each header.** Does it state a claim, or is it just a topic?
+10. **Negate-then-affirm cadence.** Any "No X, no Y — just Z" or "Not X, not Y — Z" or "It's not just X, it's Y" — AI/marketing cliché. Lead with what the thing IS in declarative prose; cut the negations.
+11. **The closing line.** Is it short? Does it call back to the opener? Does it resolve the tension?
+12. **Each header.** Does it state a claim, or is it just a topic?
 
 Apply fixes and explain in the commit message what changed and why.
 
@@ -385,6 +408,7 @@ Before committing any new prose, ask:
 - Did I repeat a fact from earlier in the article? (Cut the second mention.)
 - Did I cram a warning into the end of a paragraph instead of giving it its own line? (Split.)
 - Did I write a verb-chain summary like `Read X, build Y, train, save`? (Add subjects + connectives + articles, let it flow.)
+- Did I write `No X, no Y — just Z` or anything like it? (Cut the negations; lead with what it IS.)
 - Could a robot have written this sentence? (Rewrite in human voice.)
 
 ## Calibration: what success looks like

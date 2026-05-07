@@ -253,7 +253,7 @@ You should see `vocab: 8192` and a single integer for `useState`. If `useState` 
 
 ## What's actually in the file
 
-`tokenizer.json` is the entire tokenizer serialized as JSON. No model weights, no neural network — just a config block, a vocabulary table, and a list of merge rules. About 550KB, all human-readable if you open it in an editor.
+`tokenizer.json` is the entire tokenizer serialized as JSON: a config block, a vocabulary table, and a list of merge rules. About 550KB, all human-readable if you open it in an editor.
 
 ```json
 {
@@ -289,7 +289,7 @@ The **vocab** is a lookup table mapping token strings to integer IDs — 8,192 e
 
 The **merges** is the ordered list of 7,932 BPE merge rules. When the encoder hits a string that isn't in the vocab as a single token, it falls back to character level and applies merges in priority order until it can't merge anymore. The order is what makes BPE deterministic: the same input always produces the same tokens.
 
-No learned weights, no matrix multiplications — just a vocabulary and a set of merge rules.
+That's the whole tokenizer: a lookup table and a list of merges.
 
 ## How later stages use it
 
