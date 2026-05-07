@@ -7,6 +7,8 @@ but not the pretraining loop.
 from __future__ import annotations
 
 import math
+from dataclasses import asdict
+from pathlib import Path
 
 import torch
 import torch.nn as nn
@@ -108,3 +110,43 @@ def generate(
         out = torch.cat([out, next_tok], dim=1)
 
     return out
+
+
+def save_checkpoint(
+    model,
+    optimizer,
+    step: int,
+    config,
+    best_val_loss: float,
+    path: str,
+    tokenizer_path: str,
+) -> None:
+    """Write a checkpoint dict to disk per DESIGN_2 format."""
+    Path(path).parent.mkdir(parents=True, exist_ok=True)
+    torch.save(
+        {
+            "model_state_dict": model.state_dict(),
+            "optimizer_state_dict": optimizer.state_dict(),
+            "step": step,
+            "config": asdict(config),
+            "tokenizer_path": tokenizer_path,
+            "best_val_loss": best_val_loss,
+        },
+        path,
+    )
+
+
+def load_checkpoint(
+    path: str,
+    model,
+    optimizer,
+) -> tuple[int, float]:
+    """Restore model and optimizer state from a checkpoint.
+
+    Returns (step, best_val_loss). Caller is responsible for the model
+    architecture matching the one in the checkpoint.
+    """
+    ckpt = torch.load(path, map_location="cpu", weights_only=False)
+    model.load_state_dict(ckpt["model_state_dict"])
+    optimizer.load_state_dict(ckpt["optimizer_state_dict"])
+    return ckpt["step"], ckpt["best_val_loss"]

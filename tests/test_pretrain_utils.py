@@ -1,4 +1,5 @@
 import math
+from dataclasses import asdict
 
 import torch
 import torch.nn as nn
@@ -8,6 +9,7 @@ from pretrain_utils import build_optimizer, cosine_lr_with_warmup
 from pretrain_config import PretrainConfig
 from model import Transformer
 from pretrain_utils import generate
+from pretrain_utils import save_checkpoint, load_checkpoint
 
 
 def test_build_optimizer_separates_decay_and_no_decay():
@@ -124,3 +126,40 @@ def test_generate_truncates_prompt_to_context_length():
     # Output is 23 tokens (20 prompt + 3 new). Generation works without
     # crashing despite prompt > context_length.
     assert out.shape == (1, 23)
+
+
+def test_save_and_load_checkpoint_round_trip(tmp_path):
+    cfg = PretrainConfig(
+        vocab_size=64, context_length=8, embed_dim=16, n_layers=1,
+        n_heads=2, ffn_dim=32, dropout=0.0,
+    )
+    model = Transformer(cfg)
+    optimizer = torch.optim.AdamW(model.parameters(), lr=1e-3)
+    # Step the optimizer so its state is non-trivial
+    x = torch.randint(0, 64, (2, 4))
+    y = model(x).sum()
+    y.backward()
+    optimizer.step()
+
+    ckpt_path = tmp_path / "ckpt.pt"
+    save_checkpoint(
+        model=model,
+        optimizer=optimizer,
+        step=42,
+        config=cfg,
+        best_val_loss=2.5,
+        path=str(ckpt_path),
+        tokenizer_path="checkpoints/tokenizer.json",
+    )
+    assert ckpt_path.exists()
+
+    # Build a fresh model and optimizer, load the checkpoint
+    model2 = Transformer(cfg)
+    optimizer2 = torch.optim.AdamW(model2.parameters(), lr=1e-3)
+    step, best = load_checkpoint(str(ckpt_path), model2, optimizer2)
+
+    assert step == 42
+    assert best == 2.5
+    # Weights should match
+    for p1, p2 in zip(model.parameters(), model2.parameters()):
+        assert torch.equal(p1, p2)
