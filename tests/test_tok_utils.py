@@ -86,3 +86,31 @@ def test_build_trainer_includes_byte_fallback_tokens():
     for b in range(256):
         token = f"<0x{b:02X}>"
         assert token in vocab, f"missing byte-fallback token {token}"
+
+
+from tok_utils import SPECIAL_TOKENS, assert_special_token_ids
+
+
+def test_special_tokens_constant_matches_design():
+    assert SPECIAL_TOKENS == ["<pad>", "<bos>", "<eos>", "<unk>"]
+
+
+def test_assert_special_token_ids_passes_when_correct():
+    tok = build_tokenizer()
+    trainer = build_trainer(vocab_size=400, special_tokens=SPECIAL_TOKENS)
+    tok.train_from_iterator(["hello world"], trainer=trainer)
+    # Should not raise
+    assert_special_token_ids(tok)
+
+
+def test_assert_special_token_ids_raises_on_mismatch():
+    """Train with wrong order; assertion must fail."""
+    tok = build_tokenizer()
+    trainer = build_trainer(
+        vocab_size=400,
+        special_tokens=["<bos>", "<pad>", "<eos>", "<unk>"],  # wrong order
+    )
+    tok.train_from_iterator(["hello world"], trainer=trainer)
+    import pytest as _pytest
+    with _pytest.raises(AssertionError):
+        assert_special_token_ids(tok)

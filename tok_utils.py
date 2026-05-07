@@ -53,3 +53,21 @@ def build_trainer(vocab_size: int, special_tokens: list[str]) -> BpeTrainer:
         special_tokens=special_tokens + byte_tokens,
         show_progress=False,
     )
+
+
+# Locked by DESIGN_1: pad=0 so masked positions are easy to find via tokens != 0.
+SPECIAL_TOKENS: list[str] = ["<pad>", "<bos>", "<eos>", "<unk>"]
+
+
+def assert_special_token_ids(tokenizer: Tokenizer) -> None:
+    """Verify the four special tokens land at the IDs DESIGN_1 specifies.
+
+    Raises AssertionError on any mismatch. Stage 2's pretraining loop relies
+    on pad having ID 0; downstream stages rely on bos/eos/unk being at 1/2/3.
+    """
+    expected = {"<pad>": 0, "<bos>": 1, "<eos>": 2, "<unk>": 3}
+    for token, expected_id in expected.items():
+        actual_id = tokenizer.token_to_id(token)
+        assert actual_id == expected_id, (
+            f"{token} got ID {actual_id}, expected {expected_id}"
+        )
