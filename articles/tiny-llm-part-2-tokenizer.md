@@ -190,9 +190,9 @@ SFT token-length stats (100 samples):
 
 Mean 68. Max 98. No truncation needed. Stage 3 can use the full sequence.
 
-## What 5 minutes of training got us
+## What training got us
 
-The README budgeted 5 minutes. The actual training finished in 0.74 seconds. (The Rust backend is the reason.)
+The actual training finished in 0.74 seconds. (The Rust backend is the reason.)
 
 ```
 $ python 1_train_tokenizer.py
@@ -218,7 +218,6 @@ Then the encoding test:
 
 `React.memo` is the exception. The pre-tokenizer's regex splits on the `.`, so `React.memo` always becomes three tokens: `React`, `.`, `memo`. That's by design — we don't want BPE merging across punctuation, because the model needs to learn that `.` is a real separator (between identifiers, in JSX prop access, in version numbers).
 
-Mean SFT pair: 68.4 tokens. Same workload through GPT-2's tokenizer would be roughly 130 tokens. Our model now has 1.9x the effective context for the same prompt budget.
 
 ## How to run this yourself
 
@@ -252,7 +251,64 @@ python -c "from tokenizers import Tokenizer; \
 
 You should see `vocab: 8192` and a single integer for `useState`. If `useState` encodes to two integers, something went wrong with the dataset.
 
-The output is `checkpoints/tokenizer.json`, ~550KB. Stage 2 (pretraining) loads this file as its first action.
+## What's actually in the file
+
+`tokenizer.json` is the entire tokenizer serialized as JSON. No model weights, no neural network — just a config block, a vocabulary table, and a list of merge rules. About 550KB, all human-readable if you open it in an editor.
+
+```json
+{
+  "model": {
+    "type": "BPE",
+    "vocab": {
+      "<pad>": 0,
+      "<bos>": 1,
+      "<eos>": 2,
+      "<unk>": 3,
+      "!": 4,
+      ...
+      "useEffect": 679,
+      "useState": 1034,
+      ...
+    },
+    "merges": [
+      ["Ġ", "t"],
+      ["h", "e"],
+      ["Ġ", "a"],
+      ...
+    ]
+  },
+  "pre_tokenizer": { "type": "ByteLevel", ... },
+  "decoder":       { "type": "ByteLevel", ... },
+  "normalizer":    { "type": "Sequence",  ... }
+}
+```
+
+Two parts do the actual work.
+
+The **vocab** is a lookup table mapping token strings to integer IDs — 8,192 entries. When we encode `useState`, the encoder finds `useState` in this table and returns `1034`. When we decode `1034`, it walks the same table the other way.
+
+The **merges** is the ordered list of 7,932 BPE merge rules. When the encoder hits a string that isn't in the vocab as a single token, it falls back to character level and applies merges in priority order until it can't merge anymore. The order is what makes BPE deterministic: the same input always produces the same tokens.
+
+No learned weights, no matrix multiplications — just a vocabulary and a set of merge rules.
+
+## How later stages use it
+
+Every later stage in the series starts with one line:
+
+```python
+from tokenizers import Tokenizer
+tokenizer = Tokenizer.from_file("checkpoints/tokenizer.json")
+```
+
+**Stage 2 (pretraining)** encodes every paragraph in `prose.jsonl` into integer IDs and trains the transformer on the resulting sequence — predicting one ID at a time, given the previous 256.
+
+**Stage 3 (SFT)** encodes each `prompt + response` pair as a single sequence. The training loss flows only through the response tokens, but the prompt has to be encoded with the same vocab the model was pretrained on, otherwise the IDs don't line up with the embeddings.
+
+**Stage 4 (DPO)** encodes prompt/chosen/rejected triples and pushes the model toward the chosen sequences and away from the rejected ones.
+
+**Stage 5 (chat)** encodes the user's question, runs it through the model to get output IDs, and decodes the result back to a string for display.
+
+Same file, every stage. If we ever lose `tokenizer.json`, the IDs the model has learned stop mapping to anything readable — the weights would be intact and useless.
 
 ---
 
