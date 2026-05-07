@@ -274,7 +274,27 @@ When you have a warning, a gotcha, or a "if X then Y" condition, give it its own
 
 The paragraph break is the visual signal that this is a separate thing. Cramming it in means the reader skims past the warning.
 
-### L. Headers without arguments
+### L. Telegraphic verb-chain summaries
+
+Reads like a function docstring, not prose. Imperative-mood verbs strung together with commas, articles dropped, no subject:
+
+| Don't | Do |
+|---|---|
+| "Read prose, build the tokenizer and trainer, train, save." | "We read the prose file, then we build the tokenizer and the trainer, we start training and we save the result." |
+| "Pick topic, build prompt, send, parse, filter, append." | "We pick a topic, build the prompt, send it to the API, parse the response, run it through the filters, and append the survivors to disk." |
+| "Compute, store, return." | "It computes the result, stores it in the cache, and returns it to the caller." |
+
+Symptoms to scan for:
+- Three-or-more verbs in imperative mood, comma-separated, no connectives
+- Articles dropped ("read prose" instead of "read the prose file")
+- No subject ("the script", "we", "it")
+- Sentence reads like a flowchart caption or a function-name list
+
+Fix: add the subject (`we`, `the script`, `it`), use natural connectives (`then`, `and`), put the articles back (`the`, `a`), and let the sentence flow. A pipeline with five steps doesn't have to be five clauses — group them with conjunctions, and don't be afraid of repeating "we" if it helps the rhythm.
+
+This is a separate anti-pattern from triple-parallel sentences (anti-pattern A). Both are mechanical, but triple-parallel is about the same sentence shape repeating; this is about a single sentence being too compressed to sound human.
+
+### M. Headers without arguments
 
 | Don't | Do |
 |---|---|
@@ -351,8 +371,9 @@ Before reading the full draft, scan for the anti-patterns:
 6. **Telegraphic noun-phrase labels.** `End state:`, `Result:`, `Outcome:`, `Status:`, `Summary:` glued onto prose — rewrite as natural language ("What we get", "That saves", just stating the thing).
 7. **Repeated content.** Each fact, number, and key phrase appears once in the article. If you already said "a crash loses one batch, not the run", don't say it again in a later section.
 8. **Crammed warnings.** Any warning or "if X then Y" condition tacked onto the end of a happy-path paragraph — break it out into its own paragraph for visual emphasis.
-9. **The closing line.** Is it short? Does it call back to the opener? Does it resolve the tension?
-10. **Each header.** Does it state a claim, or is it just a topic?
+9. **Telegraphic verb chains.** Any sentence that reads like a function docstring (`Read prose, build trainer, train, save.`) — rewrite as natural prose with subjects, connectives, and articles.
+10. **The closing line.** Is it short? Does it call back to the opener? Does it resolve the tension?
+11. **Each header.** Does it state a claim, or is it just a topic?
 
 Apply fixes and explain in the commit message what changed and why.
 
@@ -363,6 +384,7 @@ Before committing any new prose, ask:
 - Did I use a `Result:` or `Status:` or `End state:` label? (Rewrite as prose.)
 - Did I repeat a fact from earlier in the article? (Cut the second mention.)
 - Did I cram a warning into the end of a paragraph instead of giving it its own line? (Split.)
+- Did I write a verb-chain summary like `Read X, build Y, train, save`? (Add subjects + connectives + articles, let it flow.)
 - Could a robot have written this sentence? (Rewrite in human voice.)
 
 ## Calibration: what success looks like

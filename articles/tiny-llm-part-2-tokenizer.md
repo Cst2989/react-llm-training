@@ -113,9 +113,9 @@ def assert_special_token_ids(tokenizer):
 
 The 256 byte tokens cover the second block. They guarantee the tokenizer can encode any input — even characters that didn't appear in training. Our prose is ASCII-clean (the Stage 0 format filter rejected anything else), but a single user inputting an emoji at inference time shouldn't break the tokenizer.
 
-The remaining 7,932 IDs get filled by BPE merges, in order of merge frequency. Token 260 is the first merge BPE made, token 8,191 is the last. Frequency falls off fast — token 260 is roughly 30x more common than token 8,000.
+The remaining 7,932 IDs get filled by BPE merges, in order of merge frequency. Token 260 is the first merge BPE made, token 8,191 is the last.
 
-## ByteLevel, and the gotcha that cost me an afternoon
+## ByteLevel
 
 The mechanic above sounds simple. Picking the actual configuration in HuggingFace's library is where I lost an afternoon.
 
@@ -128,27 +128,18 @@ input:    'useState is a React hook.'
 decoded:  'useStateisaReacthook.'
 ```
 
-The spaces were gone. Cause: `Whitespace` pre-tokenizer splits on whitespace and **discards** it. `BPEDecoder` concatenates tokens with nothing between them. There's no mechanism in this pair to put the spaces back.
+The spaces were gone, because `Whitespace` pre-tokenizer splits on whitespace and **discards** it. `BPEDecoder` concatenates tokens with nothing between them. 
+
+There's no mechanism in this pair to put the spaces back.
 
 Same time, the 256 byte tokens added via `special_tokens` were being marked as **special**. The `decode()` method defaults to `skip_special_tokens=True`, so byte tokens were silently stripped from any output that contained them.
 
-The fix is GPT-2's approach: `ByteLevel` for both the pre-tokenizer AND the decoder. `ByteLevel` maps every byte to a special unicode character — space becomes `Ġ`, tab becomes `Ċ`, every byte 0–255 gets a unique mapping. The matching decoder reverses the mapping. Spaces survive.
+The fix is GPT-2's approach: `ByteLevel` for both the pre-tokenizer AND the decoder. `ByteLevel` maps every byte to a special unicode character — space becomes `Ġ`, tab becomes `Ċ`, every byte 0–255 gets a unique mapping. The matching decoder reverses the mapping. This way spaces survive.
 
-```python
-from tokenizers.pre_tokenizers import ByteLevel
-from tokenizers.decoders import ByteLevel as ByteLevelDecoder
-
-tokenizer.pre_tokenizer = ByteLevel(add_prefix_space=False, use_regex=True)
-tokenizer.decoder = ByteLevelDecoder()
-```
-
-The `use_regex=True` is the GPT-2 regex that splits on whitespace and punctuation — same effect as `Whitespace` but the bytes survive. The 256 byte tokens come from `ByteLevel.alphabet()` and go in the trainer's `initial_alphabet` (not `special_tokens`), so they're regular vocab entries, not stripped on decode.
-
-Round-trip works. I needed to rewrite the trainer config and one test, but the implementation simplified — `byte_fallback=True` on the BPE model is no longer needed since ByteLevel handles fallback.
 
 ## The training pipeline
 
-The pipeline is a 12-line function. Read prose, build the tokenizer and trainer, train, save.
+The pipeline is a 12-line function. We read the prose file, then we build the tokenizer and the trainer, we start training and we save the result.
 
 ```python
 def train_tokenizer(prose_path, output_path, vocab_size=8192):
