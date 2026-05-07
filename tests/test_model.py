@@ -67,3 +67,47 @@ def test_apply_rope_preserves_norm():
     norm_before = x.pow(2).sum(dim=-1)
     norm_after = rotated.pow(2).sum(dim=-1)
     assert torch.allclose(norm_before, norm_after, atol=1e-5)
+
+
+from model import Attention
+
+
+def test_attention_preserves_shape():
+    attn = Attention(embed_dim=64, n_heads=4, max_seq_len=128, dropout=0.0)
+    x = torch.randn(2, 32, 64)
+    y = attn(x)
+    assert y.shape == x.shape
+
+
+def test_attention_is_causal():
+    """Token at position t must not depend on positions > t.
+
+    Test by changing token at position T-1 and checking that outputs at
+    positions < T-1 are unchanged.
+    """
+    torch.manual_seed(0)
+    attn = Attention(embed_dim=64, n_heads=4, max_seq_len=128, dropout=0.0)
+    attn.eval()
+
+    x1 = torch.randn(1, 32, 64)
+    x2 = x1.clone()
+    x2[0, 31, :] = torch.randn(64)  # change only the last token
+
+    with torch.no_grad():
+        y1 = attn(x1)
+        y2 = attn(x2)
+
+    # Positions 0..30 should be identical between y1 and y2
+    assert torch.allclose(y1[:, :31, :], y2[:, :31, :], atol=1e-5)
+    # Position 31 should differ
+    assert not torch.allclose(y1[:, 31, :], y2[:, 31, :], atol=1e-5)
+
+
+def test_attention_rejects_seq_longer_than_max():
+    """RoPE cache is precomputed for max_seq_len; longer inputs would
+    index past the cache."""
+    attn = Attention(embed_dim=64, n_heads=4, max_seq_len=64, dropout=0.0)
+    x = torch.randn(1, 65, 64)
+    import pytest as _pytest
+    with _pytest.raises((IndexError, RuntimeError, AssertionError)):
+        attn(x)

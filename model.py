@@ -75,3 +75,65 @@ def apply_rope(
     # Re-interleave
     rotated = torch.stack([rotated_even, rotated_odd], dim=-1)
     return rotated.flatten(-2)
+
+
+class Attention(nn.Module):
+    """Multi-head causal self-attention with RoPE on Q and K.
+
+    Uses F.scaled_dot_product_attention for the dot-product / softmax /
+    causal-mask kernel — the optimized PyTorch path. We apply RoPE to Q
+    and K before calling SDPA so position info enters the attention score.
+    """
+
+    def __init__(
+        self,
+        embed_dim: int,
+        n_heads: int,
+        max_seq_len: int,
+        dropout: float,
+        rope_base: float = 10000.0,
+    ):
+        super().__init__()
+        assert embed_dim % n_heads == 0
+        self.n_heads = n_heads
+        self.head_dim = embed_dim // n_heads
+        self.embed_dim = embed_dim
+        self.max_seq_len = max_seq_len
+        self.dropout = dropout
+
+        # Q, K, V projections — no biases (Llama convention)
+        self.q_proj = nn.Linear(embed_dim, embed_dim, bias=False)
+        self.k_proj = nn.Linear(embed_dim, embed_dim, bias=False)
+        self.v_proj = nn.Linear(embed_dim, embed_dim, bias=False)
+        self.o_proj = nn.Linear(embed_dim, embed_dim, bias=False)
+
+        # Precompute RoPE cache; register as buffer so it moves with .to(device)
+        cos, sin = precompute_rope_cache(self.head_dim, max_seq_len, rope_base)
+        self.register_buffer("rope_cos", cos, persistent=False)
+        self.register_buffer("rope_sin", sin, persistent=False)
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        B, T, C = x.shape
+        assert T <= self.max_seq_len, f"seq_len {T} exceeds max {self.max_seq_len}"
+
+        # Project to Q, K, V and reshape to (B, n_heads, T, head_dim)
+        q = self.q_proj(x).view(B, T, self.n_heads, self.head_dim).transpose(1, 2)
+        k = self.k_proj(x).view(B, T, self.n_heads, self.head_dim).transpose(1, 2)
+        v = self.v_proj(x).view(B, T, self.n_heads, self.head_dim).transpose(1, 2)
+
+        # Apply RoPE to Q and K (not V)
+        cos = self.rope_cos[:T]
+        sin = self.rope_sin[:T]
+        q = apply_rope(q, cos, sin)
+        k = apply_rope(k, cos, sin)
+
+        # SDPA with causal mask. Dropout only used during training inside SDPA.
+        out = F.scaled_dot_product_attention(
+            q, k, v,
+            is_causal=True,
+            dropout_p=self.dropout if self.training else 0.0,
+        )
+
+        # Merge heads back: (B, n_heads, T, head_dim) -> (B, T, embed_dim)
+        out = out.transpose(1, 2).contiguous().view(B, T, C)
+        return self.o_proj(out)
