@@ -139,3 +139,34 @@ def test_swiglu_gate_zero_produces_zero():
     x = torch.randn(2, 32, 64)
     y = ffn(x)
     assert torch.allclose(y, torch.zeros_like(y), atol=1e-6)
+
+
+from model import TransformerBlock
+
+
+def test_transformer_block_preserves_shape():
+    block = TransformerBlock(
+        embed_dim=64, n_heads=4, ffn_dim=256, max_seq_len=128, dropout=0.0
+    )
+    x = torch.randn(2, 32, 64)
+    y = block(x)
+    assert y.shape == x.shape
+
+
+def test_transformer_block_residual():
+    """With all sub-layer outputs zeroed, output should equal input
+    (residual passes through)."""
+    torch.manual_seed(0)
+    block = TransformerBlock(
+        embed_dim=64, n_heads=4, ffn_dim=256, max_seq_len=128, dropout=0.0
+    )
+    # Zero out the output projections of attention and FFN so they
+    # produce zero — residuals should make output == input.
+    with torch.no_grad():
+        block.attn.o_proj.weight.zero_()
+        block.ffn.down_proj.weight.zero_()
+    x = torch.randn(2, 32, 64)
+    block.eval()
+    with torch.no_grad():
+        y = block(x)
+    assert torch.allclose(y, x, atol=1e-5)

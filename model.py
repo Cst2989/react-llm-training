@@ -156,3 +156,32 @@ class SwiGLU(nn.Module):
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         return self.down_proj(F.silu(self.gate_proj(x)) * self.up_proj(x))
+
+
+class TransformerBlock(nn.Module):
+    """Pre-norm transformer block: RMSNorm -> Attention -> residual ->
+    RMSNorm -> SwiGLU -> residual.
+
+    Residual dropout (after attention output, before residual add) is
+    applied during training only.
+    """
+
+    def __init__(
+        self,
+        embed_dim: int,
+        n_heads: int,
+        ffn_dim: int,
+        max_seq_len: int,
+        dropout: float,
+    ):
+        super().__init__()
+        self.norm1 = RMSNorm(embed_dim)
+        self.attn = Attention(embed_dim, n_heads, max_seq_len, dropout)
+        self.norm2 = RMSNorm(embed_dim)
+        self.ffn = SwiGLU(embed_dim, ffn_dim)
+        self.resid_dropout = nn.Dropout(dropout)
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        x = x + self.resid_dropout(self.attn(self.norm1(x)))
+        x = x + self.resid_dropout(self.ffn(self.norm2(x)))
+        return x
