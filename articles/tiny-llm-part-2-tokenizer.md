@@ -155,19 +155,29 @@ def train_tokenizer(prose_path, output_path, vocab_size=8192):
 
 We don't include `sft.jsonl` or `dpo.jsonl` in tokenizer training. Those are smaller and would skew the merges toward Q&A formatting tokens (`Q`, `A`, `:`, `\n`). The pretraining dataset is large and stylistically uniform — exactly the right base for vocabulary discovery.
 
-## Five sanity checks that earn their place
+## Five sanity checks
 
-Five things print to stdout after training. Each one has a way it could go wrong.
+Each one prints to stdout after training, and each one catches a specific failure mode that's much cheaper to fix now than three stages later.
 
-**Vocabulary size.** Should match what we requested. If BPE caps short, the dataset didn't have enough unique adjacent pairs to merit 8,192 merges — which means the dataset is too uniform and the model will struggle to learn variation.
+**Vocabulary size.** The first thing we print is `tokenizer.get_vocab_size()`, and it should match what we asked for (`8192` by default). BPE caps short when the dataset doesn't have enough unique adjacent character pairs to merit that many merges — that happens if the dataset is too uniform (a single sentence repeated, say) or too small.
 
-**Special token IDs.** `pad=0 bos=1 eos=2 unk=3` printed verbatim. Asserted via `assert_special_token_ids`.
+A vocab of 5000 when we asked for 8192 means the model's output projection layer ends up the wrong size, and Stage 2 fails to load the architecture. We assert the size matches before saving, so this fails loudly now instead of silently 18 hours into pretraining.
 
-**Top 20 merge tokens.** The first 20 IDs after the reserved range (260–279), sorted by ID. On English-flavored text these should be common short patterns (`Ġt`, `he`, `Ġa`, `Ġthe`). If they're not, the dataset is weird and we want to know now.
+**Special token IDs.** We print `pad=0 bos=1 eos=2 unk=3` and assert each one. Stage 2 uses `tokens != 0` to build the attention mask that tells the model which positions to ignore. If `<pad>` ends up at any other ID — because someone reorders the `special_tokens` list, say — the mask is wrong and the model trains on padding.
 
-**Round-trip on 5 React sentences.** Encode, decode, assert decoded == original. Defends against the kind of silent failure we hit with the Whitespace decoder.
+The check is a four-line function: read each token's ID via `tokenizer.token_to_id()`, compare against the expected dict, raise on mismatch. It's the cheapest possible defense against a regression that would silently break every later stage.
 
-**SFT token-length stats.** Encode 100 random SFT pairs, report mean and max. The mean answers "how compressed is our dataset" and the max answers "do we need to truncate at the 256-token context length." We expected mean 60–90 and max under 200.
+**Top 20 merge tokens.** We print the first 20 vocab entries after the reserved range (IDs 260–279), sorted by ID. BPE assigns IDs in merge order, and merge order roughly tracks frequency on the training set, so these are the most-frequently-merged sub-words.
+
+On English-flavored text they should be common short patterns: `Ġt`, `he`, `Ġa`, `Ġthe`. If they're not — if the top merges are punctuation runs, weird unicode characters, or only digits — the dataset is corrupted or we accidentally trained on the wrong file. The eyeball test is the cheapest way to catch a bad input.
+
+**Round-trip on 5 React sentences.** We encode each sentence to token IDs, decode the IDs back to a string, and assert the result matches the original.
+
+This is the canary test that caught the Whitespace+BPEDecoder bug from the section above. Without it, the tokenizer would silently strip whitespace from every input, and Stage 2 would train on `useStateisaReacthook` instead of `useState is a React hook`. The model would learn very strange grammar.
+
+**SFT token-length stats.** We sample 100 Q&A pairs at random, encode each as `prompt + response`, and report mean / min / p95 / max token counts. Stage 3 fine-tunes on these pairs in a fixed 256-token context window. If max exceeds 256, Stage 3 has to either truncate (losing the end of the answer) or skip the record (shrinking the training set).
+
+Knowing the distribution now means we don't discover the problem partway through Stage 3. We expected mean 60–90 and max under 200, based on the design's estimate.
 
 ```
 SFT token-length stats (100 samples):
