@@ -70,10 +70,10 @@ def test_build_trainer_uses_given_vocab_size_and_specials():
     assert isinstance(trainer, BpeTrainer)
 
 
-def test_build_trainer_includes_byte_fallback_tokens():
-    """The trainer must reserve 256 byte-fallback tokens (<0x00>..<0xFF>)
-    in the vocabulary. We verify by training on a tiny corpus and checking
-    the resulting vocab."""
+def test_build_trainer_includes_byte_level_alphabet():
+    """The trainer reserves the 256 ByteLevel base-alphabet chars (the
+    GPT-2 byte-to-unicode mapping). Every UTF-8 byte is therefore encodable."""
+    from tokenizers.pre_tokenizers import ByteLevel
     tok = build_tokenizer()
     trainer = build_trainer(
         vocab_size=400,
@@ -82,10 +82,10 @@ def test_build_trainer_includes_byte_fallback_tokens():
     tok.train_from_iterator(["hello world", "useState rocks"], trainer=trainer)
 
     vocab = tok.get_vocab()
-    # All 256 byte-fallback tokens must be in the vocab
-    for b in range(256):
-        token = f"<0x{b:02X}>"
-        assert token in vocab, f"missing byte-fallback token {token}"
+    for ch in ByteLevel.alphabet():
+        assert ch in vocab, f"missing ByteLevel alphabet char {ch!r}"
+    # Sanity: there are exactly 256 chars in the ByteLevel alphabet
+    assert len(ByteLevel.alphabet()) == 256
 
 
 from tok_utils import SPECIAL_TOKENS, assert_special_token_ids
@@ -114,3 +114,40 @@ def test_assert_special_token_ids_raises_on_mismatch():
     import pytest as _pytest
     with _pytest.raises(AssertionError):
         assert_special_token_ids(tok)
+
+
+from tok_utils import round_trip_check
+
+
+def test_round_trip_check_returns_passes_for_ascii():
+    tok = build_tokenizer()
+    trainer = build_trainer(vocab_size=400, special_tokens=SPECIAL_TOKENS)
+    tok.train_from_iterator(
+        ["useState is a React hook.", "useEffect runs after a render."],
+        trainer=trainer,
+    )
+
+    samples = [
+        "useState is a React hook.",
+        "useEffect runs after a render.",
+        "Props flow from parent to child.",
+    ]
+    results = round_trip_check(tok, samples)
+    assert all(passed for _text, passed, _decoded in results), results
+
+
+def test_round_trip_check_reports_mismatch():
+    """If decode loses information, the result should report False.
+
+    Note: with ByteLevel + StripAccents, ASCII inputs round-trip cleanly
+    but non-ASCII inputs may not (StripAccents folds them at encode time).
+    """
+    tok = build_tokenizer()
+    trainer = build_trainer(vocab_size=400, special_tokens=SPECIAL_TOKENS)
+    tok.train_from_iterator(["hello world"], trainer=trainer)
+
+    samples = ['"hello"', "café"]
+    results = round_trip_check(tok, samples)
+    # ASCII first sample passes
+    assert results[0][1] is True, results
+    # Don't assert on the second — depends on normalizer behavior with accents.

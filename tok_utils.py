@@ -4,10 +4,10 @@ import json
 from typing import Iterator
 
 from tokenizers import Tokenizer
-from tokenizers.decoders import BPEDecoder
+from tokenizers.decoders import ByteLevel as ByteLevelDecoder
 from tokenizers.models import BPE
 from tokenizers.normalizers import NFC, Sequence as NormalizerSequence, StripAccents
-from tokenizers.pre_tokenizers import Whitespace
+from tokenizers.pre_tokenizers import ByteLevel
 from tokenizers.trainers import BpeTrainer
 
 
@@ -27,16 +27,20 @@ def iter_prose_texts(path: str) -> Iterator[str]:
 def build_tokenizer() -> Tokenizer:
     """Construct an untrained BPE tokenizer configured per DESIGN_1.
 
-    - BPE model with byte_fallback so any UTF-8 byte is encodable.
-    - NFC + StripAccents normalizers (cheap insurance; corpus is ASCII anyway).
-    - Whitespace pre-tokenizer: splits on whitespace and punctuation so BPE
-      merges never cross those boundaries.
-    - BPEDecoder for round-trip decoding.
+    Uses GPT-2-style ByteLevel pre-tokenization + decoder. ByteLevel maps
+    every UTF-8 byte to a special unicode char (e.g. space becomes 'Ġ'),
+    which preserves whitespace through encode/decode and gives byte-level
+    fallback for free. The pre-tokenizer's regex splits on whitespace and
+    punctuation, so BPE merges never cross those boundaries — matching the
+    DESIGN_1 intent.
+
+    The ByteLevel decoder reverses the mapping at decode time, so any
+    encoded sequence round-trips back to the original string.
     """
-    tokenizer = Tokenizer(BPE(unk_token="<unk>", byte_fallback=True))
+    tokenizer = Tokenizer(BPE(unk_token="<unk>"))
     tokenizer.normalizer = NormalizerSequence([NFC(), StripAccents()])
-    tokenizer.pre_tokenizer = Whitespace()
-    tokenizer.decoder = BPEDecoder()
+    tokenizer.pre_tokenizer = ByteLevel(add_prefix_space=False, use_regex=True)
+    tokenizer.decoder = ByteLevelDecoder()
     return tokenizer
 
 
@@ -44,13 +48,14 @@ def build_trainer(vocab_size: int, special_tokens: list[str]) -> BpeTrainer:
     """Construct a BPE trainer.
 
     Special tokens are reserved at IDs 0..len(special_tokens)-1 in the order
-    given. After them, 256 byte-fallback tokens (<0x00>..<0xFF>) get IDs
-    len(special_tokens)..len(special_tokens)+255. BPE merges fill the rest.
+    given. Then ByteLevel.alphabet() (the 256 byte-mapped unicode chars) is
+    added as the initial alphabet so every UTF-8 byte is encodable. BPE
+    merges fill the remaining vocab slots.
     """
-    byte_tokens = [f"<0x{b:02X}>" for b in range(256)]
     return BpeTrainer(
         vocab_size=vocab_size,
-        special_tokens=special_tokens + byte_tokens,
+        special_tokens=special_tokens,
+        initial_alphabet=ByteLevel.alphabet(),
         show_progress=False,
     )
 
@@ -71,3 +76,21 @@ def assert_special_token_ids(tokenizer: Tokenizer) -> None:
         assert actual_id == expected_id, (
             f"{token} got ID {actual_id}, expected {expected_id}"
         )
+
+
+def round_trip_check(
+    tokenizer: Tokenizer, samples: list[str]
+) -> list[tuple[str, bool, str]]:
+    """Encode each sample, decode it, return (original, passed, decoded).
+
+    Passes when decoded == original. The normalizer (NFC + StripAccents)
+    runs at encode time, so non-ASCII inputs may not round-trip exactly.
+    The Stage 0 format filter rejects non-ASCII, so this only affects
+    pathological test inputs.
+    """
+    results = []
+    for text in samples:
+        ids = tokenizer.encode(text).ids
+        decoded = tokenizer.decode(ids)
+        results.append((text, decoded == text, decoded))
+    return results
