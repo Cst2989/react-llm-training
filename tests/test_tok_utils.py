@@ -40,11 +40,12 @@ def test_iter_prose_texts_is_a_generator(tmp_path):
     assert isinstance(result, types.GeneratorType)
 
 
-def test_build_tokenizer_returns_bpe_with_byte_fallback():
+def test_build_tokenizer_returns_bpe_model():
     tok = build_tokenizer()
     assert isinstance(tok, Tokenizer)
-    # The BPE model is what we want, configured with byte_fallback so any
-    # UTF-8 byte is encodable at inference time.
+    # BPE model is what we want. Byte-level fallback comes from the ByteLevel
+    # pre-tokenizer/decoder pair (which maps all 256 bytes to special unicode
+    # chars), not from a byte_fallback flag on the BPE model.
     assert isinstance(tok.model, BPE)
 
 
