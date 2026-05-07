@@ -218,3 +218,34 @@ def test_transformer_no_biases():
     for name, m in model.named_modules():
         if isinstance(m, nn.Linear):
             assert m.bias is None, f"{name} has a bias"
+
+
+def test_initialized_weight_std_is_about_002():
+    """After init_weights, linear and embedding weights have std ~0.02."""
+    cfg = PretrainConfig(
+        vocab_size=512, context_length=64, embed_dim=128, n_layers=4,
+        n_heads=4, ffn_dim=256, dropout=0.0,
+    )
+    model = Transformer(cfg)
+    model.apply(model._init_weights)
+
+    # Check a couple of layers
+    embed_std = model.embed.weight.std().item()
+    assert 0.015 < embed_std < 0.025
+
+    first_q = model.blocks[0].attn.q_proj.weight.std().item()
+    assert 0.015 < first_q < 0.025
+
+
+def test_initialized_rmsnorm_weights_are_ones():
+    cfg = PretrainConfig(
+        vocab_size=512, context_length=64, embed_dim=128, n_layers=4,
+        n_heads=4, ffn_dim=256, dropout=0.0,
+    )
+    model = Transformer(cfg)
+    model.apply(model._init_weights)
+
+    assert torch.all(model.final_norm.weight == 1.0)
+    for block in model.blocks:
+        assert torch.all(block.norm1.weight == 1.0)
+        assert torch.all(block.norm2.weight == 1.0)

@@ -219,3 +219,14 @@ class Transformer(nn.Module):
             x = block(x)
         x = self.final_norm(x)
         return self.lm_head(x)
+
+    @staticmethod
+    def _init_weights(module: nn.Module) -> None:
+        """GPT-2 style init: linear and embedding weights ~ N(0, 0.02),
+        RMSNorm scale = 1.0, no biases (verified separately)."""
+        if isinstance(module, nn.Linear):
+            nn.init.normal_(module.weight, mean=0.0, std=0.02)
+        elif isinstance(module, nn.Embedding):
+            nn.init.normal_(module.weight, mean=0.0, std=0.02)
+        elif isinstance(module, RMSNorm):
+            nn.init.ones_(module.weight)
