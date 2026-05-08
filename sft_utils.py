@@ -7,7 +7,10 @@ from dataclasses import asdict
 from pathlib import Path
 
 import torch
+import torch.nn as nn
 import torch.nn.functional as F
+
+from sft_data import get_sft_batch
 
 
 def masked_cross_entropy(
@@ -35,3 +38,40 @@ def masked_cross_entropy(
     if denom.item() == 0:
         return torch.tensor(0.0, device=logits.device)
     return (per_token * flat_mask).sum() / denom
+
+
+def do_sft_train_step(
+    model,
+    optimizer,
+    cfg,
+    records: list,
+    pad_id: int,
+    device: str,
+    batches_override=None,
+) -> tuple[float, float]:
+    """One optimizer step with gradient accumulation and clipping.
+
+    `records` is the full list of encoded SFT records to sample from.
+    `batches_override`: for tests, a pre-built (x, y, mask) tuple to use
+    instead of sampling. When set, grad_accum_steps is forced to 1.
+
+    Returns (loss_value, grad_norm).
+    """
+    model.train()
+    optimizer.zero_grad()
+    accum_loss = 0.0
+    n_accum = 1 if batches_override is not None else cfg.grad_accum_steps
+
+    for _ in range(n_accum):
+        if batches_override is not None:
+            x, y, mask = batches_override
+        else:
+            x, y, mask = get_sft_batch(records, cfg.batch_size, pad_id, device)
+        logits = model(x)
+        loss = masked_cross_entropy(logits, y, mask)
+        accum_loss += loss.item()
+        (loss / n_accum).backward()
+
+    grad_norm = nn.utils.clip_grad_norm_(model.parameters(), cfg.grad_clip)
+    optimizer.step()
+    return accum_loss / n_accum, grad_norm.item()

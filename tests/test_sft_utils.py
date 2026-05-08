@@ -47,3 +47,80 @@ def test_masked_loss_only_counts_masked_positions():
     loss = masked_cross_entropy(logits, targets, mask)
     # Only position 0 counts, and pos 0 has perfect prediction => loss ~ 0
     assert loss.item() < 0.01
+
+
+from sft_config import SFTConfig
+from model import Transformer
+from pretrain_utils import build_optimizer
+from sft_data import encode_sft_record
+from sft_utils import do_sft_train_step
+
+
+def _three_records(tok):
+    """Build three encoded records using the given tokenizer."""
+    qa = [
+        {"prompt": "Q: what is React?\nA:", "response": " a library"},
+        {"prompt": "Q: what is JSX?\nA:", "response": " html in JS"},
+        {"prompt": "Q: what is a hook?\nA:", "response": " a React feature"},
+    ]
+    return [encode_sft_record(r, tok) for r in qa]
+
+
+def test_do_sft_train_step_decreases_loss_on_overfit(tmp_path):
+    """Run several SFT steps on the same fixed batch; the masked loss
+    should drop substantially (overfit)."""
+    from tokenizers import Tokenizer
+    from tokenizers.models import BPE
+    from tokenizers.pre_tokenizers import ByteLevel
+    from tokenizers.decoders import ByteLevel as ByteLevelDecoder
+    from tokenizers.trainers import BpeTrainer
+
+    torch.manual_seed(0)
+    tok = Tokenizer(BPE(unk_token="<unk>"))
+    tok.pre_tokenizer = ByteLevel(add_prefix_space=False, use_regex=True)
+    tok.decoder = ByteLevelDecoder()
+    trainer = BpeTrainer(
+        vocab_size=400,
+        special_tokens=["<pad>", "<bos>", "<eos>", "<unk>"],
+        initial_alphabet=ByteLevel.alphabet(),
+        show_progress=False,
+    )
+    tok.train_from_iterator(
+        ["Q: what is React? A: a library", "Q: what is JSX? A: html in JS",
+         "Q: what is a hook? A: a React feature"],
+        trainer=trainer,
+    )
+    pad_id = tok.token_to_id("<pad>")
+    records = _three_records(tok)
+
+    cfg = SFTConfig(
+        vocab_size=400, context_length=64, embed_dim=32, n_layers=2,
+        n_heads=2, ffn_dim=64, dropout=0.0,
+        batch_size=3, grad_accum_steps=1,
+    )
+    model = Transformer(cfg)
+    model.apply(model._init_weights)
+    optimizer = build_optimizer(
+        model, learning_rate=1e-3, weight_decay=0.0, betas=(0.9, 0.95),
+    )
+
+    # Fixed batch
+    from sft_data import pad_batch
+    x, y, mask = pad_batch(records, pad_id)
+
+    # Initial loss
+    from sft_utils import masked_cross_entropy
+    initial_logits = model(x)
+    initial_loss = masked_cross_entropy(initial_logits, y, mask).item()
+
+    for _ in range(20):
+        do_sft_train_step(
+            model, optimizer, cfg, records, pad_id, device="cpu",
+            batches_override=(x, y, mask),
+        )
+
+    final_logits = model(x)
+    final_loss = masked_cross_entropy(final_logits, y, mask).item()
+    assert final_loss < initial_loss - 0.5, (
+        f"loss did not drop enough: {initial_loss} -> {final_loss}"
+    )
