@@ -102,3 +102,46 @@ def load_sft_records(
     train = [encoded[i] for i in train_idx]
     val = [encoded[i] for i in val_idx]
     return train, val
+
+
+def pad_batch(
+    records: list[tuple[torch.Tensor, torch.Tensor, torch.Tensor]],
+    pad_id: int,
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+    """Pad a list of variable-length records to (B, max_len).
+
+    Padded positions in input_ids and target_ids get pad_id. Padded
+    positions in loss_mask get 0 so they don't contribute to the loss.
+    """
+    max_len = max(len(r[0]) for r in records)
+    B = len(records)
+
+    input_ids = torch.full((B, max_len), pad_id, dtype=torch.int64)
+    target_ids = torch.full((B, max_len), pad_id, dtype=torch.int64)
+    loss_mask = torch.zeros((B, max_len), dtype=torch.int64)
+
+    for i, (inp, tgt, mask) in enumerate(records):
+        L = len(inp)
+        input_ids[i, :L] = inp
+        target_ids[i, :L] = tgt
+        loss_mask[i, :L] = mask
+
+    return input_ids, target_ids, loss_mask
+
+
+def get_sft_batch(
+    records: list[tuple[torch.Tensor, torch.Tensor, torch.Tensor]],
+    batch_size: int,
+    pad_id: int,
+    device: str,
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+    """Sample `batch_size` records uniformly at random and pad to a batch.
+
+    For epoch-style iteration, callers should shuffle the records list
+    once per epoch and slice into chunks of size batch_size; this function
+    is convenient when you just want a random batch (eval, smoke).
+    """
+    indices = torch.randint(0, len(records), (batch_size,)).tolist()
+    chosen = [records[i] for i in indices]
+    input_ids, target_ids, loss_mask = pad_batch(chosen, pad_id)
+    return input_ids.to(device), target_ids.to(device), loss_mask.to(device)

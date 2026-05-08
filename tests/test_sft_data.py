@@ -166,3 +166,59 @@ def test_load_sft_records_truncates_long_records(tmp_path):
     # All records should be at most 64 tokens (context_length) long
     for input_ids, _, _ in train + val:
         assert len(input_ids) <= 64
+
+
+from sft_data import get_sft_batch
+
+
+def test_get_sft_batch_pads_to_max_in_batch(tmp_path):
+    """Three records of different lengths get padded to the max length
+    in the batch."""
+    tok = _tiny_tokenizer(tmp_path)
+    pad_id = tok.token_to_id("<pad>")
+
+    # Build three encoded records of varying lengths
+    a = (torch.tensor([1, 2, 3], dtype=torch.int64),
+         torch.tensor([2, 3, 4], dtype=torch.int64),
+         torch.tensor([0, 1, 1], dtype=torch.int64))
+    b = (torch.tensor([1, 2, 3, 4, 5], dtype=torch.int64),
+         torch.tensor([2, 3, 4, 5, 6], dtype=torch.int64),
+         torch.tensor([0, 0, 1, 1, 1], dtype=torch.int64))
+    c = (torch.tensor([1, 2], dtype=torch.int64),
+         torch.tensor([2, 3], dtype=torch.int64),
+         torch.tensor([0, 1], dtype=torch.int64))
+
+    records = [a, b, c]
+
+    torch.manual_seed(1)
+    input_ids, target_ids, loss_mask = get_sft_batch(
+        records, batch_size=3, pad_id=pad_id, device="cpu",
+    )
+
+    # All three are (3, 5) — batched on dim 0, padded to max length 5
+    assert input_ids.shape == (3, 5)
+    assert target_ids.shape == (3, 5)
+    assert loss_mask.shape == (3, 5)
+    # Padded positions in inputs/targets are pad_id; mask is 0
+    # Find which row had the longest sequence (length 5) — only one of three
+    long_rows = [i for i in range(3) if (input_ids[i] != pad_id).sum().item() == 5]
+    short_rows = [i for i in range(3) if i not in long_rows]
+    for r in short_rows:
+        # The right-hand padding positions should be pad_id
+        original_len = (input_ids[r] != pad_id).sum().item()
+        assert (loss_mask[r, original_len:] == 0).all()
+
+
+def test_get_sft_batch_dtypes_and_device():
+    pad_id = 0
+    records = [(
+        torch.tensor([1, 2, 3], dtype=torch.int64),
+        torch.tensor([2, 3, 4], dtype=torch.int64),
+        torch.tensor([0, 1, 1], dtype=torch.int64),
+    )]
+    input_ids, target_ids, loss_mask = get_sft_batch(
+        records, batch_size=1, pad_id=pad_id, device="cpu",
+    )
+    assert input_ids.dtype == torch.int64
+    assert target_ids.dtype == torch.int64
+    assert loss_mask.dtype == torch.int64
