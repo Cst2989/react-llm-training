@@ -124,3 +124,42 @@ def test_do_sft_train_step_decreases_loss_on_overfit(tmp_path):
     assert final_loss < initial_loss - 0.5, (
         f"loss did not drop enough: {initial_loss} -> {final_loss}"
     )
+
+
+from sft_utils import evaluate_sft
+
+
+def test_evaluate_sft_returns_float(tmp_path):
+    from tokenizers import Tokenizer
+    from tokenizers.models import BPE
+    from tokenizers.pre_tokenizers import ByteLevel
+    from tokenizers.decoders import ByteLevel as ByteLevelDecoder
+    from tokenizers.trainers import BpeTrainer
+
+    torch.manual_seed(0)
+    tok = Tokenizer(BPE(unk_token="<unk>"))
+    tok.pre_tokenizer = ByteLevel(add_prefix_space=False, use_regex=True)
+    tok.decoder = ByteLevelDecoder()
+    trainer = BpeTrainer(
+        vocab_size=400,
+        special_tokens=["<pad>", "<bos>", "<eos>", "<unk>"],
+        initial_alphabet=ByteLevel.alphabet(),
+        show_progress=False,
+    )
+    tok.train_from_iterator(["Q: q? A: a", "Q: x? A: y"] * 30, trainer=trainer)
+    pad_id = tok.token_to_id("<pad>")
+    records = _three_records(tok)
+
+    cfg = SFTConfig(
+        vocab_size=400, context_length=64, embed_dim=32, n_layers=2,
+        n_heads=2, ffn_dim=64, dropout=0.0,
+        batch_size=3,
+    )
+    model = Transformer(cfg)
+    model.apply(model._init_weights)
+
+    val_loss = evaluate_sft(
+        model, records, cfg, pad_id, device="cpu", eval_iters=3,
+    )
+    assert isinstance(val_loss, float)
+    assert val_loss > 0  # untrained model on random tokens

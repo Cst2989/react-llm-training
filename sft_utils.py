@@ -75,3 +75,22 @@ def do_sft_train_step(
     grad_norm = nn.utils.clip_grad_norm_(model.parameters(), cfg.grad_clip)
     optimizer.step()
     return accum_loss / n_accum, grad_norm.item()
+
+
+@torch.no_grad()
+def evaluate_sft(
+    model,
+    val_records: list,
+    cfg,
+    pad_id: int,
+    device: str,
+    eval_iters: int = 20,
+) -> float:
+    """Mean masked cross-entropy across `eval_iters` random val batches."""
+    model.eval()
+    losses: list[float] = []
+    for _ in range(eval_iters):
+        x, y, mask = get_sft_batch(val_records, cfg.batch_size, pad_id, device)
+        logits = model(x)
+        losses.append(masked_cross_entropy(logits, y, mask).item())
+    return float(sum(losses) / len(losses))
