@@ -204,3 +204,58 @@ def test_sample_qa_completions_returns_three_strings(tmp_path):
         assert isinstance(prompt, str)
         assert isinstance(completion, str)
         assert prompt.startswith("Q: ")
+
+
+from sft_utils import save_sft_checkpoint, load_sft_checkpoint, load_base_for_sft
+
+
+def test_save_load_sft_checkpoint_round_trip(tmp_path):
+    cfg = SFTConfig(
+        vocab_size=64, context_length=8, embed_dim=16, n_layers=1,
+        n_heads=2, ffn_dim=32, dropout=0.0,
+    )
+    model = Transformer(cfg)
+    optimizer = torch.optim.AdamW(model.parameters(), lr=1e-3)
+    x = torch.randint(0, 64, (2, 4))
+    model(x).sum().backward()
+    optimizer.step()
+
+    p = tmp_path / "sft.pt"
+    save_sft_checkpoint(
+        model=model, optimizer=optimizer, step=42, epoch=1,
+        cfg=cfg, best_val_loss=2.5,
+        path=str(p), tokenizer_path="checkpoints/tokenizer.json",
+    )
+    assert p.exists()
+
+    model2 = Transformer(cfg)
+    optimizer2 = torch.optim.AdamW(model2.parameters(), lr=1e-3)
+    step, epoch, best = load_sft_checkpoint(str(p), model2, optimizer2)
+    assert step == 42
+    assert epoch == 1
+    assert best == 2.5
+    for p1, p2 in zip(model.parameters(), model2.parameters()):
+        assert torch.equal(p1, p2)
+
+
+def test_load_base_for_sft_loads_weights_only(tmp_path):
+    """load_base_for_sft must accept a Stage 2 checkpoint (no `epoch` field)
+    and load just the model state dict, leaving the optimizer untouched."""
+    from pretrain_utils import save_checkpoint
+    cfg = SFTConfig(
+        vocab_size=64, context_length=8, embed_dim=16, n_layers=1,
+        n_heads=2, ffn_dim=32, dropout=0.0,
+    )
+    model = Transformer(cfg)
+    opt = torch.optim.AdamW(model.parameters(), lr=1e-3)
+    p = tmp_path / "base_best.pt"
+    save_checkpoint(
+        model=model, optimizer=opt, step=5500, config=cfg,
+        best_val_loss=0.97, path=str(p),
+        tokenizer_path="checkpoints/tokenizer.json",
+    )
+
+    model2 = Transformer(cfg)
+    load_base_for_sft(str(p), model2)
+    for p1, p2 in zip(model.parameters(), model2.parameters()):
+        assert torch.equal(p1, p2)

@@ -135,3 +135,50 @@ def sample_qa_completions(
         decoded = tokenizer.decode(full_ids[0].tolist())
         out.append((prompt, decoded))
     return out
+
+
+def save_sft_checkpoint(
+    model,
+    optimizer,
+    step: int,
+    epoch: int,
+    cfg,
+    best_val_loss: float,
+    path: str,
+    tokenizer_path: str,
+) -> None:
+    """Write SFT checkpoint dict (matches Stage 2 format + epoch field)."""
+    Path(path).parent.mkdir(parents=True, exist_ok=True)
+    torch.save(
+        {
+            "model_state_dict": model.state_dict(),
+            "optimizer_state_dict": optimizer.state_dict(),
+            "step": step,
+            "epoch": epoch,
+            "config": asdict(cfg),
+            "tokenizer_path": tokenizer_path,
+            "best_val_loss": best_val_loss,
+        },
+        path,
+    )
+
+
+def load_sft_checkpoint(
+    path: str,
+    model,
+    optimizer,
+) -> tuple[int, int, float]:
+    """Restore model + optimizer from SFT checkpoint.
+    Returns (step, epoch, best_val_loss)."""
+    ckpt = torch.load(path, map_location="cpu", weights_only=False)
+    model.load_state_dict(ckpt["model_state_dict"])
+    optimizer.load_state_dict(ckpt["optimizer_state_dict"])
+    return ckpt["step"], ckpt["epoch"], ckpt["best_val_loss"]
+
+
+def load_base_for_sft(path: str, model) -> None:
+    """Load model weights only from a Stage 2 checkpoint. The pretraining
+    optimizer state is intentionally NOT loaded (SFT uses a fresh
+    optimizer at a different LR)."""
+    ckpt = torch.load(path, map_location="cpu", weights_only=False)
+    model.load_state_dict(ckpt["model_state_dict"])
