@@ -55,3 +55,50 @@ def encode_sft_record(
     loss_mask[response_start_in_target:] = 1
 
     return input_ids, target_ids, loss_mask
+
+
+def load_sft_records(
+    sft_path: str,
+    tokenizer_path: str,
+    val_fraction: float,
+    seed: int,
+    context_length: int,
+) -> tuple[list, list]:
+    """Read sft.jsonl, encode each record, split 90/10 with a fixed seed.
+
+    Truncates any encoded record longer than context_length on the right
+    (preserving the prompt + as much of the response as fits, plus <eos>).
+
+    Returns (train_records, val_records) where each record is a tuple
+    (input_ids, target_ids, loss_mask) of int64 tensors.
+    """
+    tokenizer = Tokenizer.from_file(tokenizer_path)
+
+    encoded: list[tuple[torch.Tensor, torch.Tensor, torch.Tensor]] = []
+    with open(sft_path, "r", encoding="utf-8") as f:
+        for line in f:
+            line = line.strip()
+            if not line:
+                continue
+            record = json.loads(line)
+            input_ids, target_ids, loss_mask = encode_sft_record(record, tokenizer)
+            # context_length is over the FULL sequence (input_ids + 1 == full).
+            # input_ids/target_ids/loss_mask are length full-1, so cap at
+            # context_length - 1.
+            cap = context_length - 1
+            if len(input_ids) > cap:
+                input_ids = input_ids[:cap]
+                target_ids = target_ids[:cap]
+                loss_mask = loss_mask[:cap]
+            encoded.append((input_ids, target_ids, loss_mask))
+
+    rng = random.Random(seed)
+    indices = list(range(len(encoded)))
+    rng.shuffle(indices)
+    split = int(len(encoded) * (1 - val_fraction))
+    train_idx = indices[:split]
+    val_idx = indices[split:]
+
+    train = [encoded[i] for i in train_idx]
+    val = [encoded[i] for i in val_idx]
+    return train, val

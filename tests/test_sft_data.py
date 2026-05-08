@@ -90,3 +90,79 @@ def test_encode_sft_record_target_is_input_shifted(tmp_path):
     # input_ids  = [<bos>, p0, p1, r0, r1]  (last omitted)
     # target_ids = [p0, p1, r0, r1, <eos>]  (first omitted)
     assert input_ids[1:].tolist() == target_ids[:-1].tolist()
+
+
+from sft_data import load_sft_records
+
+
+def test_load_sft_records_splits_90_10(tmp_path):
+    tok = _tiny_tokenizer(tmp_path)
+    sft_path = tmp_path / "sft.jsonl"
+    with open(sft_path, "w") as f:
+        for i in range(100):
+            f.write(json.dumps({
+                "prompt": f"Q: question {i}?\nA:",
+                "response": f" answer {i}",
+            }) + "\n")
+    tok_path = tmp_path / "tok.json"
+    tok.save(str(tok_path))
+
+    train, val = load_sft_records(
+        sft_path=str(sft_path),
+        tokenizer_path=str(tok_path),
+        val_fraction=0.1,
+        seed=42,
+        context_length=256,
+    )
+
+    assert len(train) == 90
+    assert len(val) == 10
+    # Each entry is a (input_ids, target_ids, loss_mask) triple
+    for entry in train + val:
+        input_ids, target_ids, loss_mask = entry
+        assert input_ids.dim() == 1
+        assert len(input_ids) == len(target_ids) == len(loss_mask)
+
+
+def test_load_sft_records_deterministic(tmp_path):
+    tok = _tiny_tokenizer(tmp_path)
+    sft_path = tmp_path / "sft.jsonl"
+    with open(sft_path, "w") as f:
+        for i in range(50):
+            f.write(json.dumps({
+                "prompt": f"Q: q{i}?\nA:",
+                "response": f" a{i}",
+            }) + "\n")
+    tok_path = tmp_path / "tok.json"
+    tok.save(str(tok_path))
+
+    t1, v1 = load_sft_records(str(sft_path), str(tok_path), 0.1, seed=7, context_length=256)
+    t2, v2 = load_sft_records(str(sft_path), str(tok_path), 0.1, seed=7, context_length=256)
+
+    # Same seed => same split (compare first input_ids of first val record)
+    assert torch.equal(v1[0][0], v2[0][0])
+
+
+def test_load_sft_records_truncates_long_records(tmp_path):
+    tok = _tiny_tokenizer(tmp_path)
+    sft_path = tmp_path / "sft.jsonl"
+    long_response = " " + ("token " * 500)  # way more than 256 tokens
+    with open(sft_path, "w") as f:
+        f.write(json.dumps({
+            "prompt": "Q: q?\nA:",
+            "response": long_response,
+        }) + "\n")
+        # And a short record so train+val both have something
+        f.write(json.dumps({
+            "prompt": "Q: q?\nA:",
+            "response": " a",
+        }) + "\n")
+    tok_path = tmp_path / "tok.json"
+    tok.save(str(tok_path))
+
+    train, val = load_sft_records(
+        str(sft_path), str(tok_path), 0.1, seed=42, context_length=64,
+    )
+    # All records should be at most 64 tokens (context_length) long
+    for input_ids, _, _ in train + val:
+        assert len(input_ids) <= 64
