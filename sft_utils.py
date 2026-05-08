@@ -10,6 +10,7 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
+from pretrain_utils import generate as _generate
 from sft_data import get_sft_batch
 
 
@@ -94,3 +95,43 @@ def evaluate_sft(
         logits = model(x)
         losses.append(masked_cross_entropy(logits, y, mask).item())
     return float(sum(losses) / len(losses))
+
+
+SAMPLE_QA_PROMPTS = [
+    "Q: What is useEffect?\nA:",
+    "Q: How do I prevent unnecessary re-renders?\nA:",
+    "Q: When should I use useMemo?\nA:",
+]
+
+
+@torch.no_grad()
+def sample_qa_completions(
+    model,
+    tokenizer,
+    cfg,
+    device: str,
+    max_new_tokens: int = 80,
+    temperature: float = 0.8,
+    top_k: int = 40,
+) -> list[tuple[str, str]]:
+    """Run all three Q&A prompts through the model and return
+    (prompt, decoded_completion) pairs. Decoding includes the prompt
+    plus the new tokens, so the caller can print the whole conversation
+    or strip the prompt prefix if it prefers."""
+    model.eval()
+    bos_id = tokenizer.token_to_id("<bos>")
+    out: list[tuple[str, str]] = []
+    for prompt in SAMPLE_QA_PROMPTS:
+        prompt_ids = tokenizer.encode(prompt).ids
+        input_ids = torch.tensor(
+            [bos_id] + prompt_ids, dtype=torch.int64,
+        ).unsqueeze(0).to(device)
+        full_ids = _generate(
+            model, input_ids,
+            max_new_tokens=max_new_tokens,
+            temperature=temperature,
+            top_k=top_k,
+        )
+        decoded = tokenizer.decode(full_ids[0].tolist())
+        out.append((prompt, decoded))
+    return out

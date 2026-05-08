@@ -163,3 +163,44 @@ def test_evaluate_sft_returns_float(tmp_path):
     )
     assert isinstance(val_loss, float)
     assert val_loss > 0  # untrained model on random tokens
+
+
+from sft_utils import sample_qa_completions
+
+
+def test_sample_qa_completions_returns_three_strings(tmp_path):
+    from tokenizers import Tokenizer
+    from tokenizers.models import BPE
+    from tokenizers.pre_tokenizers import ByteLevel
+    from tokenizers.decoders import ByteLevel as ByteLevelDecoder
+    from tokenizers.trainers import BpeTrainer
+
+    torch.manual_seed(0)
+    tok = Tokenizer(BPE(unk_token="<unk>"))
+    tok.pre_tokenizer = ByteLevel(add_prefix_space=False, use_regex=True)
+    tok.decoder = ByteLevelDecoder()
+    trainer = BpeTrainer(
+        vocab_size=400,
+        special_tokens=["<pad>", "<bos>", "<eos>", "<unk>"],
+        initial_alphabet=ByteLevel.alphabet(),
+        show_progress=False,
+    )
+    tok.train_from_iterator(
+        ["Q: what is useEffect? A: a hook"] * 50, trainer=trainer,
+    )
+    cfg = SFTConfig(
+        vocab_size=400, context_length=64, embed_dim=32, n_layers=2,
+        n_heads=2, ffn_dim=64, dropout=0.0,
+    )
+    model = Transformer(cfg)
+    model.apply(model._init_weights)
+
+    samples = sample_qa_completions(
+        model, tok, cfg, device="cpu",
+        max_new_tokens=10, temperature=1.0, top_k=5,
+    )
+    assert len(samples) == 3
+    for prompt, completion in samples:
+        assert isinstance(prompt, str)
+        assert isinstance(completion, str)
+        assert prompt.startswith("Q: ")
