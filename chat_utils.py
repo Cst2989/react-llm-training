@@ -30,3 +30,57 @@ def top_p_filter(logits: torch.Tensor, top_p: float) -> torch.Tensor:
     out = torch.full_like(logits, float("-inf"))
     out.scatter_(dim=-1, index=sorted_idx, src=sorted_logits)
     return out
+
+
+@torch.no_grad()
+def stream_generate(
+    model,
+    tokenizer,
+    prompt: str,
+    max_new_tokens: int,
+    temperature: float,
+    top_k: int,
+    top_p: float,
+    eos_id: int,
+    device: str,
+):
+    """Yield decoded string chunks one token at a time.
+
+    Stops when the model samples eos_id or after max_new_tokens. Each yielded
+    chunk is the new substring of the decoded response since the previous
+    yield.
+    """
+    model.eval()
+    bos_id = tokenizer.token_to_id("<bos>")
+    prompt_ids = tokenizer.encode(prompt).ids
+    input_ids = torch.tensor([[bos_id] + prompt_ids], dtype=torch.int64, device=device)
+
+    context_len = model.cfg.context_length
+    response_ids: list[int] = []
+    last_decoded = ""
+
+    for _ in range(max_new_tokens):
+        x = input_ids[:, -context_len:]
+        logits = model(x)[:, -1, :] / max(temperature, 1e-8)
+
+        if top_k > 0:
+            v, _ = torch.topk(logits, k=min(top_k, logits.size(-1)))
+            logits = logits.masked_fill(logits < v[:, [-1]], float("-inf"))
+
+        logits = top_p_filter(logits, top_p)
+
+        probs = torch.softmax(logits, dim=-1)
+        next_id = torch.multinomial(probs, num_samples=1)
+        next_id_int = next_id.item()
+
+        if next_id_int == eos_id:
+            break
+
+        response_ids.append(next_id_int)
+        input_ids = torch.cat([input_ids, next_id], dim=1)
+
+        full_decoded = tokenizer.decode(response_ids)
+        if len(full_decoded) > len(last_decoded):
+            new_chunk = full_decoded[len(last_decoded):]
+            last_decoded = full_decoded
+            yield new_chunk
