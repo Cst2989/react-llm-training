@@ -37,3 +37,33 @@ def get_response_logprobs(
     # Pick the log-prob of the actual target token at each position
     token_logprobs = log_probs.gather(2, targets.unsqueeze(-1)).squeeze(-1)
     return (token_logprobs * mask).sum(dim=-1)
+
+
+def dpo_loss(
+    policy_chosen_logp: torch.Tensor,
+    ref_chosen_logp: torch.Tensor,
+    policy_rejected_logp: torch.Tensor,
+    ref_rejected_logp: torch.Tensor,
+    beta: float,
+) -> tuple[torch.Tensor, dict]:
+    """Compute the DPO loss and a few diagnostic quantities.
+
+    All inputs are (B,) tensors of summed response log-probs.
+
+    Returns (loss, diag) where diag contains:
+      - chosen_logratio   = policy_chosen_logp - ref_chosen_logp        (should trend +)
+      - rejected_logratio = policy_rejected_logp - ref_rejected_logp    (should trend -)
+      - margin            = chosen_logratio - rejected_logratio         (should grow)
+      - reward_accuracy   = fraction of batch where margin > 0          (should climb)
+    """
+    chosen_logratio = policy_chosen_logp - ref_chosen_logp
+    rejected_logratio = policy_rejected_logp - ref_rejected_logp
+    margin = chosen_logratio - rejected_logratio
+    loss = -F.logsigmoid(beta * margin).mean()
+    diag = {
+        "chosen_logratio": chosen_logratio.detach(),
+        "rejected_logratio": rejected_logratio.detach(),
+        "margin": margin.detach(),
+        "reward_accuracy": (margin > 0).float().mean().detach(),
+    }
+    return loss, diag

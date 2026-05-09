@@ -1,7 +1,9 @@
+import math
+
 import torch
 import torch.nn as nn
 
-from dpo_utils import get_response_logprobs
+from dpo_utils import dpo_loss, get_response_logprobs
 
 
 class _IdentityModel(nn.Module):
@@ -58,3 +60,44 @@ def test_get_response_logprobs_only_sums_response_positions():
     lb = get_response_logprobs(model, b, mask)
     # Identical response tokens at identical positions => identical logprob
     assert torch.isclose(la, lb, atol=1e-5)
+
+
+def test_dpo_loss_when_policy_equals_reference_is_log2():
+    """If policy and reference are identical, both logratios are 0, the
+    margin is 0, and the loss is -log(sigmoid(0)) = log(2) ≈ 0.6931."""
+    pol_chosen = torch.tensor([1.0, 2.0])
+    pol_rejected = torch.tensor([0.5, 1.5])
+    # Reference equal to policy
+    loss, diag = dpo_loss(
+        pol_chosen, pol_chosen.clone(),
+        pol_rejected, pol_rejected.clone(),
+        beta=0.1,
+    )
+    assert torch.isclose(loss, torch.tensor(math.log(2.0)), atol=1e-4)
+    assert torch.isclose(diag["chosen_logratio"].mean(), torch.tensor(0.0))
+    assert torch.isclose(diag["rejected_logratio"].mean(), torch.tensor(0.0))
+    assert torch.isclose(diag["margin"].mean(), torch.tensor(0.0))
+
+
+def test_dpo_loss_when_policy_strongly_prefers_chosen_loss_is_small():
+    """Policy log-prob on chosen is much higher relative to reference than
+    on rejected. Margin is positive and large, loss is small."""
+    pol_chosen = torch.tensor([10.0])
+    ref_chosen = torch.tensor([0.0])
+    pol_rejected = torch.tensor([0.0])
+    ref_rejected = torch.tensor([0.0])
+    loss, diag = dpo_loss(pol_chosen, ref_chosen, pol_rejected, ref_rejected, beta=0.1)
+    assert loss.item() < 0.5  # well below log(2)
+    assert diag["margin"].item() == 10.0
+    assert diag["reward_accuracy"].item() == 1.0
+
+
+def test_dpo_loss_reward_accuracy_is_fraction_with_positive_margin():
+    """Half-positive, half-negative margins => reward_accuracy 0.5."""
+    pol_chosen = torch.tensor([1.0, 0.0])
+    ref_chosen = torch.tensor([0.0, 0.0])
+    pol_rejected = torch.tensor([0.0, 1.0])
+    ref_rejected = torch.tensor([0.0, 0.0])
+    _, diag = dpo_loss(pol_chosen, ref_chosen, pol_rejected, ref_rejected, beta=0.1)
+    # margin = [1.0, -1.0] => half above 0
+    assert diag["reward_accuracy"].item() == 0.5
