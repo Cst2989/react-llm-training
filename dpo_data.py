@@ -49,3 +49,41 @@ def encode_dpo_record(
     chosen_input_ids, chosen_mask = _build(chosen_ids)
     rejected_input_ids, rejected_mask = _build(rejected_ids)
     return chosen_input_ids, chosen_mask, rejected_input_ids, rejected_mask
+
+
+def load_dpo_records(
+    dpo_path: str,
+    tokenizer_path: str,
+    val_fraction: float,
+    seed: int,
+    context_length: int,
+) -> tuple[list, list]:
+    """Read dpo.jsonl, encode each preference triple, split with fixed seed.
+
+    Returns (train_records, val_records). Each record is a 4-tuple
+    (chosen_input_ids, chosen_mask, rejected_input_ids, rejected_mask).
+    """
+    tokenizer = Tokenizer.from_file(tokenizer_path)
+    encoded: list[tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]] = []
+    with open(dpo_path, "r", encoding="utf-8") as f:
+        for line in f:
+            line = line.strip()
+            if not line:
+                continue
+            record = json.loads(line)
+            c_ids, c_mask, r_ids, r_mask = encode_dpo_record(record, tokenizer)
+            if len(c_ids) > context_length:
+                c_ids = c_ids[:context_length]
+                c_mask = c_mask[:context_length]
+            if len(r_ids) > context_length:
+                r_ids = r_ids[:context_length]
+                r_mask = r_mask[:context_length]
+            encoded.append((c_ids, c_mask, r_ids, r_mask))
+
+    rng = random.Random(seed)
+    indices = list(range(len(encoded)))
+    rng.shuffle(indices)
+    split = int(len(encoded) * (1 - val_fraction))
+    train = [encoded[i] for i in indices[:split]]
+    val = [encoded[i] for i in indices[split:]]
+    return train, val

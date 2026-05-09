@@ -8,7 +8,7 @@ from tokenizers.pre_tokenizers import ByteLevel
 from tokenizers.decoders import ByteLevel as ByteLevelDecoder
 from tokenizers.trainers import BpeTrainer
 
-from dpo_data import encode_dpo_record
+from dpo_data import encode_dpo_record, load_dpo_records
 
 
 def _tiny_tokenizer(tmp_path):
@@ -93,3 +93,71 @@ def test_encode_dpo_record_chosen_and_rejected_have_same_prompt_prefix(tmp_path)
     prompt_token_count = len(tok.encode(record["prompt"]).ids)
     prefix_len = 1 + prompt_token_count
     assert chosen_ids[:prefix_len].tolist() == rejected_ids[:prefix_len].tolist()
+
+
+def test_load_dpo_records_splits_90_10(tmp_path):
+    tok = _tiny_tokenizer(tmp_path)
+    dpo_path = tmp_path / "dpo.jsonl"
+    with open(dpo_path, "w") as f:
+        for i in range(100):
+            f.write(json.dumps({
+                "prompt": f"Q: question {i}?\nA:",
+                "chosen": f" good answer {i}",
+                "rejected": f" bad answer {i}",
+            }) + "\n")
+    tok_path = tmp_path / "tok.json"
+    tok.save(str(tok_path))
+
+    train, val = load_dpo_records(
+        dpo_path=str(dpo_path),
+        tokenizer_path=str(tok_path),
+        val_fraction=0.1,
+        seed=42,
+        context_length=256,
+    )
+    assert len(train) == 90
+    assert len(val) == 10
+    for entry in train + val:
+        c_ids, c_mask, r_ids, r_mask = entry
+        assert len(c_ids) == len(c_mask)
+        assert len(r_ids) == len(r_mask)
+
+
+def test_load_dpo_records_deterministic(tmp_path):
+    tok = _tiny_tokenizer(tmp_path)
+    dpo_path = tmp_path / "dpo.jsonl"
+    with open(dpo_path, "w") as f:
+        for i in range(50):
+            f.write(json.dumps({
+                "prompt": f"Q: q{i}?\nA:",
+                "chosen": f" c{i}",
+                "rejected": f" r{i}",
+            }) + "\n")
+    tok_path = tmp_path / "tok.json"
+    tok.save(str(tok_path))
+
+    t1, v1 = load_dpo_records(str(dpo_path), str(tok_path), 0.1, seed=7, context_length=256)
+    t2, v2 = load_dpo_records(str(dpo_path), str(tok_path), 0.1, seed=7, context_length=256)
+    assert torch.equal(v1[0][0], v2[0][0])
+
+
+def test_load_dpo_records_truncates_long(tmp_path):
+    tok = _tiny_tokenizer(tmp_path)
+    dpo_path = tmp_path / "dpo.jsonl"
+    long_text = " " + ("token " * 500)
+    with open(dpo_path, "w") as f:
+        f.write(json.dumps({
+            "prompt": "Q: q?\nA:", "chosen": long_text, "rejected": " short",
+        }) + "\n")
+        f.write(json.dumps({
+            "prompt": "Q: q?\nA:", "chosen": " c", "rejected": " r",
+        }) + "\n")
+    tok_path = tmp_path / "tok.json"
+    tok.save(str(tok_path))
+
+    train, val = load_dpo_records(
+        str(dpo_path), str(tok_path), 0.1, seed=42, context_length=64,
+    )
+    for c_ids, _, r_ids, _ in train + val:
+        assert len(c_ids) <= 64
+        assert len(r_ids) <= 64
