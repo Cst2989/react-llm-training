@@ -116,3 +116,52 @@ def test_top_p_passthrough_when_p_is_one():
     logits = torch.randn(1, V)
     out = top_p_filter(logits.clone(), top_p=1.0)
     assert (out > float("-inf")).all().item()
+
+
+from chat_utils import load_for_chat
+from model import Transformer
+from pretrain_config import PretrainConfig
+from pretrain_utils import save_checkpoint
+
+
+def test_load_for_chat_round_trip(tmp_path):
+    """Save a base-style checkpoint, then load via load_for_chat and check
+    we get back the same weights."""
+    cfg = PretrainConfig(
+        vocab_size=64, context_length=8, embed_dim=16, n_layers=1,
+        n_heads=2, ffn_dim=32, dropout=0.0,
+    )
+    src = Transformer(cfg)
+    src(torch.randint(0, 64, (1, 4)))
+    optimizer = torch.optim.AdamW(src.parameters(), lr=1e-3)
+
+    from tokenizers import Tokenizer
+    from tokenizers.decoders import ByteLevel as ByteLevelDecoder
+    from tokenizers.models import BPE
+    from tokenizers.pre_tokenizers import ByteLevel
+    from tokenizers.trainers import BpeTrainer
+    tok = Tokenizer(BPE(unk_token="<unk>"))
+    tok.pre_tokenizer = ByteLevel(add_prefix_space=False, use_regex=True)
+    tok.decoder = ByteLevelDecoder()
+    trainer = BpeTrainer(
+        vocab_size=64,
+        special_tokens=["<pad>", "<bos>", "<eos>", "<unk>"],
+        initial_alphabet=ByteLevel.alphabet(),
+        show_progress=False,
+    )
+    tok.train_from_iterator(["hello world"], trainer=trainer)
+    tok_path = tmp_path / "tok.json"
+    tok.save(str(tok_path))
+
+    ckpt_path = tmp_path / "base_best.pt"
+    save_checkpoint(
+        model=src, optimizer=optimizer, step=0, config=cfg,
+        best_val_loss=1.0, path=str(ckpt_path),
+        tokenizer_path=str(tok_path),
+    )
+
+    model, loaded_tok, loaded_cfg = load_for_chat(str(ckpt_path), device="cpu")
+    assert loaded_cfg.embed_dim == cfg.embed_dim
+    for ps, pl in zip(src.parameters(), model.parameters()):
+        assert torch.equal(ps, pl)
+    assert loaded_tok.encode("hello").ids == tok.encode("hello").ids

@@ -84,3 +84,25 @@ def stream_generate(
             new_chunk = full_decoded[len(last_decoded):]
             last_decoded = full_decoded
             yield new_chunk
+
+
+def load_for_chat(checkpoint_path: str, device: str):
+    """Load any base/sft/dpo checkpoint and return (model, tokenizer, config).
+
+    All three checkpoint formats share the fields we need:
+      - model_state_dict
+      - config (dict, kwargs for PretrainConfig)
+      - tokenizer_path
+    """
+    from tokenizers import Tokenizer
+    from model import Transformer
+    from pretrain_config import PretrainConfig
+
+    ckpt = torch.load(checkpoint_path, map_location=device, weights_only=False)
+    config = PretrainConfig(**ckpt["config"])
+    model = Transformer(config)
+    model.load_state_dict(ckpt["model_state_dict"])
+    model.to(device).eval()
+
+    tokenizer = Tokenizer.from_file(ckpt["tokenizer_path"])
+    return model, tokenizer, config
