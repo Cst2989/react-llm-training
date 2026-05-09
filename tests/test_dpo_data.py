@@ -9,6 +9,7 @@ from tokenizers.decoders import ByteLevel as ByteLevelDecoder
 from tokenizers.trainers import BpeTrainer
 
 from dpo_data import encode_dpo_record, load_dpo_records
+from dpo_data import get_dpo_batch
 
 
 def _tiny_tokenizer(tmp_path):
@@ -161,3 +162,48 @@ def test_load_dpo_records_truncates_long(tmp_path):
     for c_ids, _, r_ids, _ in train + val:
         assert len(c_ids) <= 64
         assert len(r_ids) <= 64
+
+
+def test_get_dpo_batch_pads_chosen_and_rejected_independently(tmp_path):
+    tok = _tiny_tokenizer(tmp_path)
+    pad_id = tok.token_to_id("<pad>")
+
+    # record A: chosen len 4, rejected len 6
+    a = (
+        torch.tensor([1, 2, 3, 4], dtype=torch.int64),
+        torch.tensor([0, 0, 1, 1], dtype=torch.int64),
+        torch.tensor([1, 2, 3, 4, 5, 6], dtype=torch.int64),
+        torch.tensor([0, 0, 1, 1, 1, 1], dtype=torch.int64),
+    )
+    # record B: chosen len 5, rejected len 3
+    b = (
+        torch.tensor([1, 2, 3, 4, 5], dtype=torch.int64),
+        torch.tensor([0, 0, 1, 1, 1], dtype=torch.int64),
+        torch.tensor([1, 2, 3], dtype=torch.int64),
+        torch.tensor([0, 1, 1], dtype=torch.int64),
+    )
+    records = [a, b]
+
+    torch.manual_seed(0)
+    c_ids, c_mask, r_ids, r_mask = get_dpo_batch(
+        records, batch_size=2, pad_id=pad_id, device="cpu",
+    )
+
+    # Chosen padded to its max (5), rejected padded to its max (6).
+    assert c_ids.shape == (2, 5)
+    assert c_mask.shape == (2, 5)
+    assert r_ids.shape == (2, 6)
+    assert r_mask.shape == (2, 6)
+
+
+def test_get_dpo_batch_dtypes():
+    pad_id = 0
+    records = [(
+        torch.tensor([1, 2, 3], dtype=torch.int64),
+        torch.tensor([0, 1, 1], dtype=torch.int64),
+        torch.tensor([1, 2, 3, 4], dtype=torch.int64),
+        torch.tensor([0, 0, 1, 1], dtype=torch.int64),
+    )]
+    out = get_dpo_batch(records, batch_size=1, pad_id=pad_id, device="cpu")
+    for t in out:
+        assert t.dtype == torch.int64

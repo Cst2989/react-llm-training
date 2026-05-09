@@ -87,3 +87,39 @@ def load_dpo_records(
     train = [encoded[i] for i in indices[:split]]
     val = [encoded[i] for i in indices[split:]]
     return train, val
+
+
+def pad_dpo_batch(
+    records: list,
+    pad_id: int,
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
+    """Pad chosen and rejected sequences SEPARATELY to their respective batch max."""
+    B = len(records)
+    max_c = max(len(r[0]) for r in records)
+    max_r = max(len(r[2]) for r in records)
+
+    c_ids = torch.full((B, max_c), pad_id, dtype=torch.int64)
+    c_mask = torch.zeros((B, max_c), dtype=torch.int64)
+    r_ids = torch.full((B, max_r), pad_id, dtype=torch.int64)
+    r_mask = torch.zeros((B, max_r), dtype=torch.int64)
+
+    for i, (ci, cm, ri, rm) in enumerate(records):
+        c_ids[i, :len(ci)] = ci
+        c_mask[i, :len(cm)] = cm
+        r_ids[i, :len(ri)] = ri
+        r_mask[i, :len(rm)] = rm
+
+    return c_ids, c_mask, r_ids, r_mask
+
+
+def get_dpo_batch(
+    records: list,
+    batch_size: int,
+    pad_id: int,
+    device: str,
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
+    """Sample batch_size preference triples uniformly, pad, and move to device."""
+    indices = torch.randint(0, len(records), (batch_size,)).tolist()
+    chosen = [records[i] for i in indices]
+    c_ids, c_mask, r_ids, r_mask = pad_dpo_batch(chosen, pad_id)
+    return c_ids.to(device), c_mask.to(device), r_ids.to(device), r_mask.to(device)
