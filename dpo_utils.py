@@ -158,3 +158,58 @@ def evaluate_dpo(
         float(sum(margins) / len(margins)),
         float(sum(accs) / len(accs)),
     )
+
+
+def save_dpo_checkpoint(
+    policy_model,
+    optimizer,
+    step: int,
+    cfg,
+    best_val_loss: float,
+    path: str,
+    tokenizer_path: str,
+    reference_checkpoint: str,
+) -> None:
+    """Write DPO checkpoint dict."""
+    Path(path).parent.mkdir(parents=True, exist_ok=True)
+    torch.save(
+        {
+            "model_state_dict": policy_model.state_dict(),
+            "optimizer_state_dict": optimizer.state_dict(),
+            "step": step,
+            "config": asdict(cfg),
+            "tokenizer_path": tokenizer_path,
+            "reference_checkpoint": reference_checkpoint,
+            "best_val_loss": best_val_loss,
+        },
+        path,
+    )
+
+
+def load_dpo_checkpoint(
+    path: str,
+    policy_model,
+    optimizer,
+) -> tuple[int, float]:
+    """Restore policy + optimizer from a DPO checkpoint.
+    Returns (step, best_val_loss)."""
+    ckpt = torch.load(path, map_location="cpu", weights_only=False)
+    policy_model.load_state_dict(ckpt["model_state_dict"])
+    optimizer.load_state_dict(ckpt["optimizer_state_dict"])
+    return ckpt["step"], ckpt["best_val_loss"]
+
+
+def load_sft_for_dpo(
+    path: str,
+    policy_model,
+    reference_model,
+) -> None:
+    """Load SFT model weights into BOTH the policy and the reference, then
+    freeze the reference (no gradients)."""
+    ckpt = torch.load(path, map_location="cpu", weights_only=False)
+    state = ckpt["model_state_dict"]
+    policy_model.load_state_dict(state)
+    reference_model.load_state_dict(state)
+    for p in reference_model.parameters():
+        p.requires_grad = False
+    reference_model.eval()

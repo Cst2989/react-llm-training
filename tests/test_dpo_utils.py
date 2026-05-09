@@ -231,3 +231,71 @@ def test_evaluate_dpo_returns_three_floats(tmp_path):
     assert isinstance(accuracy, float)
     assert abs(loss - math.log(2.0)) < 1e-3
     assert abs(margin) < 1e-4
+
+
+from dpo_utils import save_dpo_checkpoint, load_dpo_checkpoint, load_sft_for_dpo
+
+
+def test_save_load_dpo_checkpoint_round_trip(tmp_path):
+    cfg = DPOConfig(
+        vocab_size=64, context_length=8, embed_dim=16, n_layers=1,
+        n_heads=2, ffn_dim=32, dropout=0.0,
+    )
+    policy = Transformer(cfg)
+    optimizer = torch.optim.AdamW(policy.parameters(), lr=1e-3)
+    x = torch.randint(0, 64, (2, 4))
+    policy(x).sum().backward()
+    optimizer.step()
+
+    p = tmp_path / "dpo.pt"
+    save_dpo_checkpoint(
+        policy_model=policy, optimizer=optimizer, step=42,
+        cfg=cfg, best_val_loss=0.5,
+        path=str(p), tokenizer_path="checkpoints/tokenizer.json",
+        reference_checkpoint="checkpoints/sft_best.pt",
+    )
+    assert p.exists()
+
+    policy2 = Transformer(cfg)
+    optimizer2 = torch.optim.AdamW(policy2.parameters(), lr=1e-3)
+    step, best = load_dpo_checkpoint(str(p), policy2, optimizer2)
+    assert step == 42
+    assert best == 0.5
+    for p1, p2 in zip(policy.parameters(), policy2.parameters()):
+        assert torch.equal(p1, p2)
+
+
+def test_load_sft_for_dpo_loads_both_models(tmp_path):
+    """load_sft_for_dpo loads the SFT weights into the policy AND the
+    reference, then freezes the reference."""
+    from sft_config import SFTConfig
+    from sft_utils import save_sft_checkpoint
+    cfg = DPOConfig(
+        vocab_size=64, context_length=8, embed_dim=16, n_layers=1,
+        n_heads=2, ffn_dim=32, dropout=0.0,
+    )
+    sft_cfg = SFTConfig(
+        vocab_size=64, context_length=8, embed_dim=16, n_layers=1,
+        n_heads=2, ffn_dim=32, dropout=0.0,
+    )
+    source = Transformer(sft_cfg)
+    opt = torch.optim.AdamW(source.parameters(), lr=1e-3)
+    p = tmp_path / "sft_best.pt"
+    save_sft_checkpoint(
+        model=source, optimizer=opt, step=150, epoch=2,
+        cfg=sft_cfg, best_val_loss=1.85,
+        path=str(p), tokenizer_path="checkpoints/tokenizer.json",
+    )
+
+    policy = Transformer(cfg)
+    reference = Transformer(cfg)
+    load_sft_for_dpo(str(p), policy, reference)
+
+    # Both copies have the same weights as the source
+    for ps, pp in zip(source.parameters(), policy.parameters()):
+        assert torch.equal(ps, pp)
+    for ps, pr in zip(source.parameters(), reference.parameters()):
+        assert torch.equal(ps, pr)
+    # Reference is frozen
+    for pr in reference.parameters():
+        assert pr.requires_grad is False
