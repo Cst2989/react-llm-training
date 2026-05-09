@@ -1,3 +1,4 @@
+import copy
 import math
 
 import torch
@@ -101,3 +102,86 @@ def test_dpo_loss_reward_accuracy_is_fraction_with_positive_margin():
     _, diag = dpo_loss(pol_chosen, ref_chosen, pol_rejected, ref_rejected, beta=0.1)
     # margin = [1.0, -1.0] => half above 0
     assert diag["reward_accuracy"].item() == 0.5
+
+
+from dpo_config import DPOConfig
+from model import Transformer
+from pretrain_utils import build_optimizer
+from dpo_data import encode_dpo_record
+from dpo_utils import do_dpo_train_step
+
+
+def _three_dpo_records(tok):
+    triples = [
+        {"prompt": "Q: useState?\nA:", "chosen": " a hook", "rejected": " a class component"},
+        {"prompt": "Q: useEffect?\nA:", "chosen": " runs after render", "rejected": " runs before render"},
+        {"prompt": "Q: useMemo?\nA:", "chosen": " caches a value", "rejected": " makes things slower"},
+    ]
+    return [encode_dpo_record(r, tok) for r in triples]
+
+
+def test_do_dpo_train_step_increases_margin_on_overfit(tmp_path):
+    """Several steps on a fixed batch should grow the margin (chosen
+    logratio minus rejected logratio)."""
+    from tokenizers import Tokenizer
+    from tokenizers.models import BPE
+    from tokenizers.pre_tokenizers import ByteLevel
+    from tokenizers.decoders import ByteLevel as ByteLevelDecoder
+    from tokenizers.trainers import BpeTrainer
+
+    torch.manual_seed(0)
+    tok = Tokenizer(BPE(unk_token="<unk>"))
+    tok.pre_tokenizer = ByteLevel(add_prefix_space=False, use_regex=True)
+    tok.decoder = ByteLevelDecoder()
+    trainer = BpeTrainer(
+        vocab_size=400,
+        special_tokens=["<pad>", "<bos>", "<eos>", "<unk>"],
+        initial_alphabet=ByteLevel.alphabet(),
+        show_progress=False,
+    )
+    tok.train_from_iterator(
+        ["Q: useState? A: a hook", "Q: useEffect? A: runs after render",
+         "Q: useMemo? A: caches a value"],
+        trainer=trainer,
+    )
+    pad_id = tok.token_to_id("<pad>")
+    records = _three_dpo_records(tok)
+
+    cfg = DPOConfig(
+        vocab_size=400, context_length=64, embed_dim=32, n_layers=2,
+        n_heads=2, ffn_dim=64, dropout=0.0,
+        batch_size=3, grad_accum_steps=1,
+        learning_rate=1e-3,  # higher than real DPO so the test moves fast
+    )
+    policy = Transformer(cfg)
+    policy.apply(policy._init_weights)
+    reference = copy.deepcopy(policy)
+    for p in reference.parameters():
+        p.requires_grad = False
+    reference.eval()
+
+    optimizer = build_optimizer(
+        policy, learning_rate=cfg.learning_rate, weight_decay=0.0,
+        betas=(cfg.beta1, cfg.beta2),
+    )
+
+    # Fixed batch
+    from dpo_data import pad_dpo_batch
+    c_ids, c_mask, r_ids, r_mask = pad_dpo_batch(records, pad_id)
+
+    # Run 30 steps; track margin
+    initial_margin = None
+    final_margin = None
+    for i in range(30):
+        loss, diag = do_dpo_train_step(
+            policy, reference, optimizer, cfg, records, pad_id, device="cpu",
+            batches_override=(c_ids, c_mask, r_ids, r_mask),
+        )
+        if i == 0:
+            initial_margin = diag["margin"].mean().item()
+        final_margin = diag["margin"].mean().item()
+
+    # Margin should grow
+    assert final_margin > initial_margin + 0.5, (
+        f"margin did not grow enough: {initial_margin} -> {final_margin}"
+    )
