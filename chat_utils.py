@@ -89,17 +89,23 @@ def stream_generate(
 def load_for_chat(checkpoint_path: str, device: str):
     """Load any base/sft/dpo checkpoint and return (model, tokenizer, config).
 
-    All three checkpoint formats share the fields we need:
-      - model_state_dict
-      - config (dict, kwargs for PretrainConfig)
-      - tokenizer_path
+    All three checkpoint formats share the architecture and I/O fields we
+    need; SFTConfig and DPOConfig add extra training-only knobs (epochs,
+    dpo_beta, etc.) that PretrainConfig doesn't accept. We filter the
+    config dict down to PretrainConfig's known fields before constructing.
     """
+    import dataclasses
+
     from tokenizers import Tokenizer
     from model import Transformer
     from pretrain_config import PretrainConfig
 
     ckpt = torch.load(checkpoint_path, map_location=device, weights_only=False)
-    config = PretrainConfig(**ckpt["config"])
+    raw_config = ckpt["config"]
+    pretrain_fields = {f.name for f in dataclasses.fields(PretrainConfig)}
+    filtered = {k: v for k, v in raw_config.items() if k in pretrain_fields}
+    config = PretrainConfig(**filtered)
+
     model = Transformer(config)
     model.load_state_dict(ckpt["model_state_dict"])
     model.to(device).eval()
