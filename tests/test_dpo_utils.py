@@ -185,3 +185,49 @@ def test_do_dpo_train_step_increases_margin_on_overfit(tmp_path):
     assert final_margin > initial_margin + 0.5, (
         f"margin did not grow enough: {initial_margin} -> {final_margin}"
     )
+
+
+from dpo_utils import evaluate_dpo
+
+
+def test_evaluate_dpo_returns_three_floats(tmp_path):
+    from tokenizers import Tokenizer
+    from tokenizers.models import BPE
+    from tokenizers.pre_tokenizers import ByteLevel
+    from tokenizers.decoders import ByteLevel as ByteLevelDecoder
+    from tokenizers.trainers import BpeTrainer
+
+    torch.manual_seed(0)
+    tok = Tokenizer(BPE(unk_token="<unk>"))
+    tok.pre_tokenizer = ByteLevel(add_prefix_space=False, use_regex=True)
+    tok.decoder = ByteLevelDecoder()
+    trainer = BpeTrainer(
+        vocab_size=400,
+        special_tokens=["<pad>", "<bos>", "<eos>", "<unk>"],
+        initial_alphabet=ByteLevel.alphabet(),
+        show_progress=False,
+    )
+    tok.train_from_iterator(["Q: q? A: c", "Q: q? A: r"] * 30, trainer=trainer)
+    pad_id = tok.token_to_id("<pad>")
+    records = _three_dpo_records(tok)
+
+    cfg = DPOConfig(
+        vocab_size=400, context_length=64, embed_dim=32, n_layers=2,
+        n_heads=2, ffn_dim=64, dropout=0.0, batch_size=3,
+    )
+    policy = Transformer(cfg)
+    policy.apply(policy._init_weights)
+    reference = copy.deepcopy(policy)
+    for p in reference.parameters():
+        p.requires_grad = False
+    reference.eval()
+
+    loss, margin, accuracy = evaluate_dpo(
+        policy, reference, records, cfg, pad_id, device="cpu", eval_iters=3,
+    )
+    # When policy == reference exactly, loss is log(2) and margin is 0
+    assert isinstance(loss, float)
+    assert isinstance(margin, float)
+    assert isinstance(accuracy, float)
+    assert abs(loss - math.log(2.0)) < 1e-3
+    assert abs(margin) < 1e-4

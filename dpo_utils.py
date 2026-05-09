@@ -123,3 +123,38 @@ def do_dpo_train_step(
     grad_norm = nn.utils.clip_grad_norm_(policy_model.parameters(), cfg.grad_clip)
     optimizer.step()
     return accum_loss / n_accum, {**last_diag, "grad_norm": grad_norm.detach()}
+
+
+@torch.no_grad()
+def evaluate_dpo(
+    policy_model,
+    reference_model,
+    val_records: list,
+    cfg,
+    pad_id: int,
+    device: str,
+    eval_iters: int = 20,
+) -> tuple[float, float, float]:
+    """Mean (loss, margin, reward_accuracy) over `eval_iters` random val batches."""
+    policy_model.eval()
+    reference_model.eval()
+    losses: list[float] = []
+    margins: list[float] = []
+    accs: list[float] = []
+    for _ in range(eval_iters):
+        c_ids, c_mask, r_ids, r_mask = get_dpo_batch(
+            val_records, cfg.batch_size, pad_id, device,
+        )
+        ref_c = get_response_logprobs(reference_model, c_ids, c_mask)
+        ref_r = get_response_logprobs(reference_model, r_ids, r_mask)
+        pol_c = get_response_logprobs(policy_model, c_ids, c_mask)
+        pol_r = get_response_logprobs(policy_model, r_ids, r_mask)
+        loss, diag = dpo_loss(pol_c, ref_c, pol_r, ref_r, beta=cfg.dpo_beta)
+        losses.append(loss.item())
+        margins.append(diag["margin"].mean().item())
+        accs.append(diag["reward_accuracy"].item())
+    return (
+        float(sum(losses) / len(losses)),
+        float(sum(margins) / len(margins)),
+        float(sum(accs) / len(accs)),
+    )
