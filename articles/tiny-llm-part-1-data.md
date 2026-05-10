@@ -47,7 +47,7 @@ N_HEADS     = 8
 # ~10M parameters
 ```
 
-8K vocabulary tokens. Every synonym Claude generates is something the model has to memorize from a fixed budget. That's the constraint every section after this one is fighting for.
+Every synonym Claude generates is something the model has to memorize from a fixed budget. That's the constraint every section after this one is fighting for.
 
 ## Three datasets, three jobs
 
@@ -114,11 +114,7 @@ Then repeat. For the prose dataset alone, this runs about 3,300 times before the
 
 We ask Claude for 30 records per call, not 1. The API has fixed per-request overhead — network round-trip, the system prompt being read, etc. — so batching cuts that overhead by 30x. And we run up to 8 calls concurrently with `asyncio.Semaphore`. 
 
-Sequential would take a week. Unbounded would slam the rate limits and lose half the calls to retries.
-
 The model we ask is a recent Claude — Sonnet 4.6 by default. A cheaper or older model would generate data with exactly the diversity we're trying to avoid. 
-
-Quality of generation directly determines quality of training, so the model choice is the one place we don't compromise on cost.
 
 The next sections are about how to constrain what Claude actually writes.
 
@@ -126,7 +122,7 @@ The next sections are about how to constrain what Claude actually writes.
 
 The system prompt that generates each paragraph contains a vocabulary guide. **"use" not "leverage". "make" not "instantiate". "show" not "render"** (except when describing the React render method). "fast" not "performant".
 
-The model has 8K vocabulary tokens to learn. If we let Claude generate freely, it gives us every synonym imaginable and we waste 30% of capacity on "modify" vs "mutate" vs "change". So we constrain. The same word every time.
+The model has 8K vocabulary tokens to learn. If we let Claude generate freely, it gives us every synonym imaginable and we waste 30% of capacity on "modify" vs "mutate" vs "change". So we constrain with the same word every time.
 
 The system prompt is also locked to 2-5 sentence paragraphs, present tense, no first person, no rhetorical questions, no markdown.
 
@@ -166,8 +162,6 @@ TOPICS = {
 
 Sixteen topics, weights summing to 1.0, every batch picks a topic and the model generates content for that topic.
 
-The narrower the topic set, the more capacity per topic. 
-
 We don't include Next.js, Redux, testing, or bundling. Not because they're not React-adjacent. Because adding them halves the capacity available for actual React.
 
 ## Quality filters as the safety net
@@ -193,15 +187,13 @@ def validate_paragraph(text: str) -> tuple[bool, str]:
 
 If a record fails any filter, it's logged with the reason and we ask the API for another.
 
-In our full run, the filters caught 0 prose records out of 100K, 644 SFT pairs out of 8K (about 8%), and 5 DPO triples out of 2.5K. Prose at zero means the system prompt did the whole job — the filter never had to fire. SFT is where the 8% rejection rate is real: the answer constraints are tighter than for prose, and the model sometimes slips into hedging language or emits a code block despite the rule against it.
+In our full run, the filters caught 0 prose records out of 100K, 644 SFT pairs out of 8K (about 8%), and 5 DPO triples out of 2.5K. Prose at zero means the system prompt did the whole job — the filter never had to fire. 
 
 The final dataset has only records that passed all three.
 
-## Prompt caching, and the gotcha that cost me an afternoon
+## Prompt caching
 
-We send the same system prompt thousands of times — once per batch of 30 paragraphs, ~3,300 batches for prose alone. The Anthropic API can cache that prefix so we only pay full price for it once.
-
-The mechanic is straightforward. Mark a content block with `cache_control`, and the API caches everything up to that point:
+We send the same system prompt thousands of times — once per batch of 30 paragraphs, ~3,300 batches for prose alone. To not pay for that prompt we are sending everytime we can cache it by marking a content block with `cache_control`, and the API caches everything up to that point:
 
 ```python
 response = await client.messages.create(
@@ -218,7 +210,7 @@ response = await client.messages.create(
 )
 ```
 
-The first call writes the cache (1.25x the input price). Every subsequent call reads it back at 0.1x. The user message is after the breakpoint, so it stays outside the cache and varies freely.
+The first call writes the cache (1.25x the input price). Every subsequent call reads it back at 0.1x. 
 
 For this to work at all, the system prompt has to be **byte-stable** across calls. Anything that varies — a timestamp, a request ID, even a "today's date is…" preamble — invalidates the cache for everything after it. So vocabulary guides, style constraints, and examples all live in the system prompt; only `n` and `topic` go in the user message.
 
@@ -228,7 +220,7 @@ I wrote the system prompt the way the design called for: vocabulary guide, const
 
 Zero. Not just zero reads — zero writes too. The API was silently ignoring the `cache_control` marker.
 
-Buried in the docs:
+I found later in the docs:
 
 > Minimum cacheable prefix is model-dependent. Shorter prefixes silently won't cache even with a marker — no error, just `cache_creation_input_tokens: 0`.
 
@@ -237,9 +229,13 @@ Buried in the docs:
 | Sonnet 4.6 | 2048 tokens |
 | Opus 4.7, Haiku 4.5 | 4096 tokens |
 
-The 380-token prompt was 5x under the Sonnet minimum. The marker did nothing.
+The 380-token prompt was 5x under the Sonnet minimum so the marker did nothing.
 
-The fix: pad the system prompt past 2048 tokens with content that earns its place. Few-shot example paragraphs, an extended vocabulary guide, an explicit phrases-to-avoid list, a worked output example. About 25 example paragraphs got us to 2,217 tokens — over the threshold, and a side benefit: the examples improved generation quality because the model now had concrete demonstrations of the desired voice.
+To fix it we had to pad the system prompt past 2048 tokens with content that is valuable. 
+
+Few-shot example paragraphs, an extended vocabulary guide, an explicit phrases-to-avoid list, a worked output example. 
+
+About 25 example paragraphs got us to 2,217 tokens — over the threshold, and a side benefit: the examples improved generation quality because the model now had concrete demonstrations of the desired voice.
 
 Same trick for the SFT and DPO system prompts. Each one carries 15+ example Q&A pairs or chosen/rejected demonstrations.
 
@@ -261,11 +257,11 @@ Output is 95% of per-call cost. Caching saves the input portion, which is ~20% o
 | DPO (~100 calls) | ~$3 | ~$3 |
 | **Total** | **~$90** | **~$110** |
 
-Still worth doing. ~$20 saved on a $110 run is real money, and the cache also reduces the rate of running into input-token rate limits at scale. But the framing matters: caching is a 20% optimization here, not a 5x one.
+Still worth doing. ~$20 saved on a $110 run is real money, and the cache also reduces the rate of running into input-token rate limits at scale.
 
 ## Append-only writes mean it's resumable
 
-A 4-8 hour run will crash. Network blip, rate limit, your laptop closing. Crashes happen.
+Crashes happen.
 
 Every record is written to disk in append mode the moment it passes the filters. Crashing mid-batch loses at most one batch, not the entire run.
 
@@ -280,7 +276,7 @@ def append_record(path: str, record: dict) -> None:
         f.write(json.dumps(record) + "\n")
 ```
 
-On restart, the script counts existing lines in each output file and continues from there. There is no in-memory state to lose. The disk is the cursor.
+On restart, the script counts existing lines in each output file and continues from there. There is no in-memory state to lose.
 
 ## The final shuffle
 
@@ -299,10 +295,7 @@ def shuffle_file(path: str, seed: int) -> None:
         f.writelines(lines)
 ```
 
-Topics interleave. The seed makes it reproducible. Downstream stages get one continuous mixed stream of React content.
-
 ## How to run this yourself
-
 
 **1. Get an API key.** Sign in at [console.anthropic.com/settings/keys](https://console.anthropic.com/settings/keys), create a key, copy it. New accounts get a small amount of free credits — enough to cover the smoke run.
 
@@ -325,7 +318,7 @@ Watch the progress prints.
 
 What we get: three small files in `data/`. If anything errors out — auth, network, malformed JSON — fix it before going further.
 
-**4. Verify the prompt cache is hitting.** This is the cost-critical check. Drop a temporary print in `gen_api.py` right after the `client.messages.create` call:
+**4. Verify the prompt cache is hitting.** Write a temporary print in `gen_api.py` right after the `client.messages.create` call:
 
 ```python
 print(
@@ -364,8 +357,6 @@ rm -f data/*.jsonl   # optional clean start
 python 0_generate_data.py
 ```
 
-The script is resumable. If it crashes — rate limit, network blip, your laptop closing — just rerun. It counts existing lines in each output file and continues from there.
-
 When it finishes:
 
 ```
@@ -380,6 +371,4 @@ data/dpo.jsonl      ~2MB, 2.5K triples
 
 PS: why don't we just buy a curated React dataset? Because at this scale and shape, it doesn't exist. The whole point of this exercise — the article series this is part 1 of — is to walk every stage of how a real LLM gets built, at a scale that fits on a laptop.
 
-The data stage is where most of the leverage lives.
-
-Next: tokenization. We take the prose corpus and turn it into the 8,192-token vocabulary the model will actually compute on. That's where the leading-space discipline from the SFT format starts to pay off, and where you find out that "useState" isn't one token — it's two.
+Next: tokenization. We take the prose dataset and turn it into the 8,192-token vocabulary the model will actually compute on.

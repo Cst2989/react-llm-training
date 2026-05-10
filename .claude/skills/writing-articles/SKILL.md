@@ -326,6 +326,31 @@ When in doubt, lead with what the thing IS, in plain declarative prose. Cut the 
 
 If the header doesn't make a claim or set up a question, rename it.
 
+### O. Subject-less duration / quantity fragments
+
+When stating how long something takes, how big something is, how many of something there are — write a full sentence with a subject and a verb, not a bare quantity standing alone in its own paragraph.
+
+| Don't | Do |
+|---|---|
+| "About 3 seconds." | "The smoke test takes about 3 seconds." |
+| "About 30 seconds." | "The script should take about 30 seconds to run." |
+| "Roughly $90 for the full run." | "The full run costs roughly $90." |
+| "Five minutes start to finish." | "The whole pipeline runs in five minutes." |
+| "37 MB on disk." | "The output file is 37 MB on disk." |
+| "About 10 million parameters in total." | "It has about 10 million parameters in total." |
+| "Expected runtime: 18–30 hours." | "The full run takes 18 to 30 hours." |
+
+**Why it's bad:** these read as caption labels stuck onto prose, the way figure annotations or API documentation would. The reader's brain expects a sentence and gets a fragment, which breaks rhythm and makes the writing feel mechanical. Even when the meaning is obvious from context, the missing subject signals "machine-generated" — like reading the schema instead of the article.
+
+**The exception:** bullet-list follow-ups can stay telegraphic per the intro preview format (`- **A small transformer.** ~250 lines of PyTorch.`). Standalone prose paragraphs in the body cannot.
+
+**Symptoms to scan for:**
+- Lines that begin with a number or "About X" / "Roughly X" and end with a unit ("seconds", "minutes", "MB", "tokens").
+- Lines that begin with "Expected X:" / "Estimated X:" / "Total X:" — these are anti-pattern I (telegraphic labels) AND anti-pattern O at the same time.
+- Any one-paragraph sentence that doesn't start with a noun phrase functioning as a subject.
+
+Fix: add the subject (`The script`, `It`, `The whole pipeline`, `Each step`, `The output file`) and the verb (`takes`, `costs`, `runs`, `weighs`, `has`).
+
 ## Intro preview format
 
 When the article needs to preview what's coming (a "what we're building" / "this script will have multiple parts" line near the top), use bullets, not packed prose. **Each bullet stays short** — bold WHAT plus at most one short follow-up clause or sentence. Not a full WHY+HOW explanation; the article body is where you justify each part.
@@ -395,8 +420,9 @@ Before reading the full draft, scan for the anti-patterns:
 8. **Crammed warnings.** Any warning or "if X then Y" condition tacked onto the end of a happy-path paragraph — break it out into its own paragraph for visual emphasis.
 9. **Telegraphic verb chains.** Any sentence that reads like a function docstring (`Read prose, build trainer, train, save.`) — rewrite as natural prose with subjects, connectives, and articles.
 10. **Negate-then-affirm cadence.** Any "No X, no Y — just Z" or "Not X, not Y — Z" or "It's not just X, it's Y" — AI/marketing cliché. Lead with what the thing IS in declarative prose; cut the negations.
-11. **The closing line.** Is it short? Does it call back to the opener? Does it resolve the tension?
-12. **Each header.** Does it state a claim, or is it just a topic?
+11. **Subject-less duration / quantity fragments.** Any standalone paragraph that's just a number plus a unit (`About 3 seconds.` / `Roughly $90.` / `37 MB on disk.` / `Expected runtime: 18–30 hours.`) — add a subject and verb so it reads like a sentence instead of a caption (`The script takes about 3 seconds.`).
+12. **The closing line.** Is it short? Does it call back to the opener? Does it resolve the tension?
+13. **Each header.** Does it state a claim, or is it just a topic?
 
 Apply fixes and explain in the commit message what changed and why.
 
@@ -409,6 +435,7 @@ Before committing any new prose, ask:
 - Did I cram a warning into the end of a paragraph instead of giving it its own line? (Split.)
 - Did I write a verb-chain summary like `Read X, build Y, train, save`? (Add subjects + connectives + articles, let it flow.)
 - Did I write `No X, no Y — just Z` or anything like it? (Cut the negations; lead with what it IS.)
+- Did I write a bare quantity fragment like `About 3 seconds.` or `Expected runtime: 24 hours.`? (Add a subject and verb: "The script takes about 3 seconds.")
 - Could a robot have written this sentence? (Rewrite in human voice.)
 
 ## Calibration: what success looks like

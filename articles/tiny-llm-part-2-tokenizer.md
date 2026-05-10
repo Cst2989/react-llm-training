@@ -42,9 +42,9 @@ Pretrained tokenizers come with their merges already locked. GPT-2's vocabulary 
 
 When we encode `useState` with GPT-2, we get `use` + `State`. Two tokens. Same for `useEffect`, `useMemo`, `useCallback`, `useRef`, `useContext`.
 
-We have an 8,192-token vocabulary and a 256-token context window. Every duplicate concept that gets multi-tokened is capacity we can't spend on grammar. 
+We have an 8,192-token vocabulary and a 256-token context window. 
 
-The whole point of training our own tokenizer is to recover that capacity.
+Every duplicate concept that gets multi-tokened is capacity we can't spend on grammar then the whole point of training our own tokenizer is to recover that capacity. (Plus to learn how it works)
 
 ```python
 # with GPT-2's tokenizer
@@ -58,7 +58,7 @@ A typical Q&A pair runs about 130 tokens through GPT-2's tokenizer. Through ours
 
 ## What BPE finds in our dataset
 
-Walked through on a tiny input, the algorithm looks like this:
+When the BPE algorithm walks through a tiny input, we get this:
 
 ```python
 # step 1: count adjacent pairs
@@ -70,7 +70,9 @@ Walked through on a tiny input, the algorithm looks like this:
 # step 3: repeat until vocab_size hit
 ```
 
-The merges that win are the ones that appear most often. On general English text those are `the`, `ing`, `tion`. On our React dataset they're `Ġuse`, `Ġcomp`, `useState`, `useEffect` — where `Ġ` is the encoder's marker for a leading space. `Ġuse` is the same string as ` use`, distinct from `use` mid-word. (More on why bytes get mapped to weird unicode characters in the ByteLevel section below.)
+The merges that win are the ones that appear most often. On general English text those are `the`, `ing`, `tion`. On our React dataset they're `Ġuse`, `Ġcomp`, `useState`, `useEffect` — where `Ġ` is the encoder's marker for a leading space. `Ġuse` is the same string as ` use`, distinct from `use` mid-word. 
+
+(More on why bytes get mapped to weird unicode characters in the ByteLevel section below.)
 
 We don't implement BPE from scratch. The HuggingFace `tokenizers` library has a Rust-backed implementation that finishes in under a second on our dataset. 
 
@@ -117,7 +119,7 @@ The remaining 7,932 IDs get filled by BPE merges, in order of merge frequency. T
 
 ## ByteLevel
 
-The mechanic above sounds simple. Picking the actual configuration in HuggingFace's library is where I lost an afternoon.
+Whitespaces though make everything harder. And we need to pick the Huggingface library carefully. 
 
 The first thing I tried matched the design literally: `Whitespace` pre-tokenizer (splits on whitespace and punctuation, exactly what we want), `BPEDecoder` (the standard one), and 256 byte tokens added via the trainer's `special_tokens` parameter.
 
@@ -134,7 +136,7 @@ There's no mechanism in this pair to put the spaces back.
 
 Same time, the 256 byte tokens added via `special_tokens` were being marked as **special**. The `decode()` method defaults to `skip_special_tokens=True`, so byte tokens were silently stripped from any output that contained them.
 
-The fix is GPT-2's approach: `ByteLevel` for both the pre-tokenizer AND the decoder. `ByteLevel` maps every byte to a special unicode character — space becomes `Ġ`, tab becomes `Ċ`, every byte 0–255 gets a unique mapping. The matching decoder reverses the mapping. This way spaces survive.
+The fix is GPT-2's approach: `ByteLevel` for both the pre-tokenizer AND the decoder. `ByteLevel` maps every byte to a special unicode character — space becomes `Ġ`, tab becomes `Ċ`, every byte 0–255 gets a unique mapping. The matching decoder reverses the mapping and the spaces survive.
 
 
 ## The training pipeline
@@ -151,9 +153,9 @@ def train_tokenizer(prose_path, output_path, vocab_size=8192):
     return tokenizer
 ```
 
-`iter_prose_texts` is a generator over `prose.jsonl` — yields one paragraph at a time, never loads the file. At 25MB this is precaution rather than necessity, but the next stage's prose dataset could be much larger.
+We don't include `sft.jsonl` or `dpo.jsonl` in tokenizer training. Those are smaller and would skew the merges toward Q&A formatting tokens (`Q`, `A`, `:`, `\n`). 
 
-We don't include `sft.jsonl` or `dpo.jsonl` in tokenizer training. Those are smaller and would skew the merges toward Q&A formatting tokens (`Q`, `A`, `:`, `\n`). The pretraining dataset is large and stylistically uniform — exactly the right base for vocabulary discovery.
+The pretraining dataset is large and stylistically uniform — exactly the right base for vocabulary discovery.
 
 ## Five sanity checks
 
@@ -287,7 +289,9 @@ Two parts do the actual work.
 
 The **vocab** is a lookup table mapping token strings to integer IDs — 8,192 entries. When we encode `useState`, the encoder finds `useState` in this table and returns `1034`. When we decode `1034`, it walks the same table the other way.
 
-The **merges** is the ordered list of 7,932 BPE merge rules. When the encoder hits a string that isn't in the vocab as a single token, it falls back to character level and applies merges in priority order until it can't merge anymore. The order is what makes BPE deterministic: the same input always produces the same tokens.
+The **merges** is the ordered list of 7,932 BPE merge rules. When the encoder hits a string that isn't in the vocab as a single token, it falls back to character level and applies merges in priority order until it can't merge anymore. 
+
+The order is what makes BPE deterministic: the same input always produces the same tokens.
 
 That's the whole tokenizer: a lookup table and a list of merges.
 
@@ -308,10 +312,12 @@ tokenizer = Tokenizer.from_file("checkpoints/tokenizer.json")
 
 **Stage 5 (chat)** encodes the user's question, runs it through the model to get output IDs, and decodes the result back to a string for display.
 
-Same file, every stage. If we ever lose `tokenizer.json`, the IDs the model has learned stop mapping to anything readable — the weights would be intact and useless.
+If we ever lose `tokenizer.json`, the IDs the model has learned stop mapping to anything readable — the weights would be intact and useless.
 
 ---
 
 PS: why not just use a bigger vocabulary, say 32K, and let the merges include even more compound tokens? Because vocab size shows up directly in model parameters. The output projection layer is `(embed_dim, vocab_size)`, and at our scale (`embed_dim=256`) growing vocab from 8K to 32K adds 6.1M parameters — more than half the model's total budget — for compression we don't need.
 
-Next: pretraining. We turn this tokenizer plus `prose.jsonl` into a sequence of ~10M integers, feed them through a randomly-initialized transformer 18 to 30 hours, and watch the model start to produce coherent React prose. That's where it stops being a data pipeline and starts being an LLM.
+Next: pretraining. We turn this tokenizer plus `prose.jsonl` into a sequence of ~10M integers, feed them through a randomly-initialized transformer 18 to 30 hours, and watch the model start to produce coherent React prose. 
+
+That's where it stops being a data pipeline and starts being an LLM.

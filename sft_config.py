@@ -30,10 +30,11 @@ class SFTConfig:
     beta1: float = 0.9
     beta2: float = 0.95
 
-    # Logging
-    eval_interval: int = 200
+    # Logging — sized for a ~168-step run (8K records, batch 16, 8x accum, 3 epochs).
+    # eval_interval must be smaller than steps/epoch so it fires multiple times.
+    eval_interval: int = 25
     log_interval: int = 10
-    save_interval: int = 500
+    save_interval: int = 50
 
     # Misc
     seed: int = 42

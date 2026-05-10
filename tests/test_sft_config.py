@@ -25,9 +25,9 @@ def test_defaults_match_design():
     assert cfg.beta2 == 0.95
 
     # Logging
-    assert cfg.eval_interval == 200
+    assert cfg.eval_interval == 25
     assert cfg.log_interval == 10
-    assert cfg.save_interval == 500
+    assert cfg.save_interval == 50
 
 
 def test_effective_batch_is_128():
